@@ -156,9 +156,17 @@ function Get-ExMailboxForwarding {
             $outboundSpamPolicies = [array](Get-HostedOutboundSpamFilterPolicy)
 
             Write-Host -ForegroundColor Cyan "You have $($outboundSpamPolicies.Count) OutboundSpamPolicies":
+            $outboundSpamRules = [array](Get-HostedOutboundSpamFilterRule)
+
             foreach ($outboundSpamPolicy in $outboundSpamPolicies) {
 
-                $state = (Get-HostedOutboundSpamFilterRule | Where-Object { $_.HostedOutboundSpamFilterPolicy -eq $outboundSpamPolicy.Name }).State
+                # The default policy has no rule: it always applies to every sender not covered by a custom policy
+                if ($outboundSpamPolicy.IsDefault) {
+                    $state = 'Enabled'
+                }
+                else {
+                    $state = ($outboundSpamRules | Where-Object { $_.HostedOutboundSpamFilterPolicy -eq $outboundSpamPolicy.Name }).State
+                }
 
                 if ($state -eq 'Enabled') {
                     $prefix = ''
