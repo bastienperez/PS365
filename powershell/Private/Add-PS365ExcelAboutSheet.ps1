@@ -1,8 +1,8 @@
 function Add-PS365ExcelAboutSheet {
     <#
     .SYNOPSIS
-    Adds an 'About' worksheet with the PS365 and Clidsys branding to an Excel report, and sets the file
-    properties.
+    Finishes an Excel report: colored and frozen header row on every data worksheet, an 'About' worksheet
+    with the PS365 and Clidsys branding, and the file properties.
 
     .DESCRIPTION
     Called by every PS365 Excel export right after its last Export-Excel. The worksheet is appended last, so
@@ -48,6 +48,34 @@ function Add-PS365ExcelAboutSheet {
 
     try {
         $workbook = $excelPackage.Workbook
+
+        # Data worksheets: header row in the brand orange (white bold text) and frozen, so it stays visible
+        # while scrolling. The header is the first row of the table Export-Excel created (row 2 when the
+        # export added a -Title row above it), or row 1 of a worksheet without table. The table style
+        # (Light9) and its filters are kept: a direct cell format only overrides the header colors.
+        $headerFill = [System.Drawing.Color]::FromArgb(184, 92, 16)
+        foreach ($dataSheet in @($workbook.Worksheets)) {
+            if ($dataSheet.Name -eq 'About' -or $null -eq $dataSheet.Dimension) {
+                continue
+            }
+
+            $headerRow = $dataSheet.Dimension.Start.Row
+            $firstColumn = $dataSheet.Dimension.Start.Column
+            $lastColumn = $dataSheet.Dimension.End.Column
+            if ($dataSheet.Tables.Count -gt 0) {
+                $tableAddress = $dataSheet.Tables[0].Address
+                $headerRow = $tableAddress.Start.Row
+                $firstColumn = $tableAddress.Start.Column
+                $lastColumn = $tableAddress.End.Column
+            }
+
+            $headerRange = $dataSheet.Cells[$headerRow, $firstColumn, $headerRow, $lastColumn]
+            $headerRange.Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+            $headerRange.Style.Fill.BackgroundColor.SetColor($headerFill)
+            $headerRange.Style.Font.Color.SetColor([System.Drawing.Color]::White)
+            $headerRange.Style.Font.Bold = $true
+            $dataSheet.View.FreezePanes($headerRow + 1, 1)
+        }
 
         $existingSheet = $workbook.Worksheets['About']
         if ($existingSheet) {
