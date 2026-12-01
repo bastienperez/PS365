@@ -291,7 +291,7 @@ function Get-SPOSharingLinkReport {
             return
         }
 
-        Write-Host -ForegroundColor Cyan "Scanning $($siteUrlsList.Count) site(s) for sharing links with $ThrottleLimit concurrent connection(s)..."
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Scanning $($siteUrlsList.Count) site(s) for sharing links with $ThrottleLimit concurrent connection(s)..."
 
         # Each site yields exactly one result object as soon as it completes: counting them downstream gives
         # a live counter. One console line every 10 % only: Write-Progress is not used, it slows a long loop
@@ -501,7 +501,7 @@ function Get-SPOSharingLinkReport {
             $sitesDone++
             if ($sitesDone % $sitesStep -eq 0 -and $sitesDone -lt $sitesTotal) {
                 $remaining = [timespan]::FromSeconds(($scanStopwatch.Elapsed.TotalSeconds / $sitesDone) * ($sitesTotal - $sitesDone))
-                Write-Host -ForegroundColor Cyan "  Sharing links: $sitesDone / $sitesTotal site(s) ($([int]($sitesDone / $sitesTotal * 100)) %), about $($remaining.ToString('hh\:mm\:ss')) remaining"
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')]   Sharing links: $sitesDone / $sitesTotal site(s) ($([int]($sitesDone / $sitesTotal * 100)) %), about $($remaining.ToString('hh\:mm\:ss')) remaining"
             }
             $_
         }
@@ -633,17 +633,17 @@ function Get-SPOSharingLinkReport {
             }
         }
 
-        Write-Host -ForegroundColor Green "Found $($sharingLinksArray.Count) sharing link(s) across $($siteUrlsList.Count) site(s)."
+        Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Found $($sharingLinksArray.Count) sharing link(s) across $($siteUrlsList.Count) site(s)."
 
         if ($ExportToExcel.IsPresent) {
             $now = Get-Date -Format 'yyyy-MM-dd_HHmmss'
             $exportDirectory = if ($ExportPath) { $ExportPath } else { $env:userprofile }
             $excelFilePath = Join-Path -Path $exportDirectory -ChildPath "$now-SPOSharingLinkReport.xlsx"
 
-            Write-Host -ForegroundColor Cyan 'Exporting the sharing links to Excel...'
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Exporting the sharing links to Excel..."
             $sharingLinksArray | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SPO-SharingLinks' -TableStyle Light9
             Add-PS365ExcelAboutSheet -Path $excelFilePath
-            Write-Host -ForegroundColor Green 'Excel report exported to:'
+            Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Excel report exported to:"
             Write-Host -ForegroundColor White "  $excelFilePath"
         }
         else {

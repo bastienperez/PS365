@@ -221,7 +221,7 @@ function Get-SPOStorageReport {
         Write-Warning "Unable to read the tenant storage quota: $($adminCenter.TenantError). The quota percentage will be empty."
     }
 
-    Write-Host -ForegroundColor Cyan 'Retrieving SharePoint Online and OneDrive sites (one call, can take several minutes on a large tenant)...'
+    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Retrieving SharePoint Online and OneDrive sites (one call, can take several minutes on a large tenant)..."
 
     try {
         $tenantSites = @(Get-PnPTenantSite -IncludeOneDriveSites -Detailed -Connection $adminConnection -ErrorAction Stop)
@@ -231,7 +231,7 @@ function Get-SPOStorageReport {
         return
     }
 
-    Write-Host -ForegroundColor Cyan "Sites retrieved: $($tenantSites.Count)"
+    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Sites retrieved: $($tenantSites.Count)"
 
     $normalizedSites = [System.Collections.Generic.List[PSCustomObject]]::new()
     foreach ($tenantSite in $tenantSites) {
@@ -263,19 +263,19 @@ function Get-SPOStorageReport {
     $summary = Get-SPOStorageSummary @summaryParams
 
     $quotaText = if ($null -ne $summary.QuotaUsedPercent) { "$($summary.QuotaUsedPercent) % of the quota" } else { 'quota unknown' }
-    Write-Host -ForegroundColor Green "SharePoint: $($summary.SharePointUsedGB) GB ($quotaText). Reclaimable: $($summary.ReclaimableGB) GB."
+    Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] SharePoint: $($summary.SharePointUsedGB) GB ($quotaText). Reclaimable: $($summary.ReclaimableGB) GB."
 
     if ($ExportToExcel.IsPresent) {
         $now = Get-Date -Format 'yyyy-MM-dd_HHmmss'
         $exportDirectory = if ($ExportPath) { $ExportPath } else { $env:userprofile }
         $excelFilePath = Join-Path -Path $exportDirectory -ChildPath "$now-SPOStorageReport.xlsx"
-        Write-Host -ForegroundColor Cyan 'Exporting the storage report to Excel...'
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Exporting the storage report to Excel..."
 
         ConvertTo-SPOStorageSummaryRow -Summary $summary | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SharePoint-Storage' -TableStyle Light9
         $summary.Sites | Sort-Object -Property ReclaimableGB -Descending | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SharePoint-StorageSites' -TableStyle Light9
 
         Add-PS365ExcelAboutSheet -Path $excelFilePath
-        Write-Host -ForegroundColor Green 'Excel report exported to:'
+        Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Excel report exported to:"
         Write-Host -ForegroundColor White "  $excelFilePath"
     }
 
@@ -333,7 +333,7 @@ PS365_BRAND_SCRIPT
         $html = $html.Replace('PS365_GENERATED_DATE', $generatedDate)
         $html = $html.Replace('PS365_STATS_TEXT', $statsText)
         $html | Out-File -FilePath $htmlFilePath -Encoding UTF8
-        Write-Host -ForegroundColor Green 'HTML report exported to:'
+        Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] HTML report exported to:"
         Write-Host -ForegroundColor White "  $htmlFilePath"
         Invoke-Item -Path $htmlFilePath
     }

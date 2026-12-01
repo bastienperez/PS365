@@ -1451,7 +1451,7 @@ function Get-SPOSiteReport {
 
                     $ReportState.LastActivityByUpn = $lastActivityByUpn
                     $ReportState.Status = 'Loaded'
-                    Write-Host -ForegroundColor Cyan "Microsoft 365 usage report loaded: $($lastActivityByUpn.Count) user(s), last 180 days."
+                    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Microsoft 365 usage report loaded: $($lastActivityByUpn.Count) user(s), last 180 days."
 
                     if ($InactiveDaysThreshold -gt 180) {
                         Write-Warning "The usage report only covers the last 180 days: an admin with no activity in that window is reported inactive, even though InactiveDaysThreshold is $InactiveDaysThreshold."
@@ -1587,14 +1587,14 @@ function Get-SPOSiteReport {
 
     if ($tenantVersionPolicy) {
         $tenantVersionPolicyLabel = Get-SPOVersionPolicyLabel -AutoTrim $tenantVersionPolicy.EnableAutoExpirationVersionTrim -MajorVersionLimit $tenantVersionPolicy.MajorVersionLimit -ExpireVersionsAfterDays $tenantVersionPolicy.ExpireVersionsAfterDays
-        Write-Host -ForegroundColor Cyan "Tenant version history policy (default for new sites): $tenantVersionPolicyLabel"
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Tenant version history policy (default for new sites): $tenantVersionPolicyLabel"
     }
     else {
         Write-Warning "Unable to read the tenant version history policy: $($adminCenter.TenantError). The VersionPolicyEffective and VersionPolicyTenantDefault columns will be empty."
     }
 
     # Get-PnPTenantSite -Detailed is a single call that can last several minutes on a large tenant
-    Write-Host -ForegroundColor Cyan 'Retrieving SharePoint Online sites (one call, can take several minutes on a large tenant)...'
+    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Retrieving SharePoint Online sites (one call, can take several minutes on a large tenant)..."
 
     # Geo name -> admin center URL / is-default-geo, used later by MultiGeoStats to report each geo's admin
     # URL and default flag without tagging every single site with them (both are properties of the geo,
@@ -1682,7 +1682,7 @@ function Get-SPOSiteReport {
 
                 # No Multi-Geo instances detected at all: a genuinely single-geo tenant, or the detection
                 # cmdlet is unavailable/failed. Enumerate the default geo directly, no per-instance loop needed.
-                Write-Host -ForegroundColor Cyan 'Single-geo tenant (or Multi-Geo detection unavailable) - enumerating the default geo only.'
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Single-geo tenant (or Multi-Geo detection unavailable) - enumerating the default geo only."
                 $geoSitesRaw = Get-SPOGeoSite -Connection $adminConnection -ExcludeOneDriveSites $ExcludeOneDrive.IsPresent -OnlyOneDriveSites $OnlyOneDrive.IsPresent
                 foreach ($s in $geoSitesRaw) {
                     $s | Add-Member -NotePropertyName 'Geo' -NotePropertyValue 'Default' -Force
@@ -1698,7 +1698,7 @@ function Get-SPOSiteReport {
                 # IsDefault check below is what correctly decides whether to reuse $adminConnection or open
                 # a fresh connection, instead of assuming "only one left" always means "the default one".
                 if (@($geoInstances).Count -gt 1) {
-                    Write-Host -ForegroundColor Cyan "Multi-Geo tenant detected: $(@($geoInstances).Count) geo location(s). Enumerating sites in each geo..."
+                    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Multi-Geo tenant detected: $(@($geoInstances).Count) geo location(s). Enumerating sites in each geo..."
                 }
 
                 foreach ($geoInstance in $geoInstances) {
@@ -1722,7 +1722,7 @@ function Get-SPOSiteReport {
                         $geoAdminUrlByName[$geoInstance.GeoName] = $geoInstance.AdminUrl
                         $geoIsDefaultByName[$geoInstance.GeoName] = $geoInstance.IsDefault
 
-                        Write-Host -ForegroundColor Cyan "Geo '$($geoInstance.GeoName)': $(@($geoSitesRaw).Count) site(s)."
+                        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Geo '$($geoInstance.GeoName)': $(@($geoSitesRaw).Count) site(s)."
                     }
                     catch {
                         $geoEnumerationErrorCount++
@@ -1738,13 +1738,13 @@ function Get-SPOSiteReport {
     }
 
     $sitesCount = @($spoSites).Count
-    Write-Host -ForegroundColor Cyan "SharePoint Online sites count: $sitesCount"
+    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] SharePoint Online sites count: $sitesCount"
 
     if ($MultiGeoStats.IsPresent) {
         # The sites are already enumerated across every geo above (see the site enumeration block), each
         # tagged with its Geo property: no separate connection or re-enumeration is needed here anymore,
         # just an aggregation of what has already been fetched.
-        Write-Host -ForegroundColor Cyan 'Building per-geo site counts from the sites already enumerated above...'
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Building per-geo site counts from the sites already enumerated above..."
 
         $statsArray = [System.Collections.Generic.List[PSCustomObject]]::new()
 
@@ -1776,13 +1776,13 @@ function Get-SPOSiteReport {
                     return
                 }
                 Copy-Item -Path $ExcelTemplatePath -Destination $excelFilePath -Force
-                Write-Host -ForegroundColor Cyan "Using Excel template: $ExcelTemplatePath"
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Using Excel template: $ExcelTemplatePath"
             }
 
-            Write-Host -ForegroundColor Cyan 'Exporting Multi-Geo stats to Excel...'
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Exporting Multi-Geo stats to Excel..."
             $statsArray | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SharePoint-MultiGeoStats' -TableStyle Light9
             Add-PS365ExcelAboutSheet -Path $excelFilePath
-            Write-Host -ForegroundColor Green 'Excel report exported to:'
+            Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Excel report exported to:"
             Write-Host -ForegroundColor White "  $excelFilePath"
         }
         else {
@@ -1849,13 +1849,13 @@ function Get-SPOSiteReport {
         $targetedLookupThreshold = 25
 
         if ($groupConnectedSites.Count -eq 0) {
-            Write-Host -ForegroundColor Cyan 'No group-connected site in scope: skipping the Microsoft 365 groups retrieval.'
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] No group-connected site in scope: skipping the Microsoft 365 groups retrieval."
         }
         else {
             $tenantWideError = $null
 
             if ($groupConnectedSites.Count -gt $targetedLookupThreshold) {
-                Write-Host -ForegroundColor Cyan 'Retrieving Microsoft 365 groups...'
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Retrieving Microsoft 365 groups..."
 
                 # With owners first; if that fails, without owners (fetched below per group in scope)
                 $allM365Groups = $null
@@ -1888,7 +1888,7 @@ function Get-SPOSiteReport {
                     }
 
                     if (-not $ownersIncluded) {
-                        Write-Host -ForegroundColor Cyan "Reading the owners of $($groupConnectedSites.Count) Microsoft 365 group(s) one by one..."
+                        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Reading the owners of $($groupConnectedSites.Count) Microsoft 365 group(s) one by one..."
                         foreach ($groupConnectedSite in $groupConnectedSites) {
                             $siteGroupKey = $groupConnectedSite.GroupId.ToString().ToLowerInvariant()
                             if ($groupsById.ContainsKey($siteGroupKey)) {
@@ -1901,7 +1901,7 @@ function Get-SPOSiteReport {
 
             # Targeted lookups: the normal path for a narrow run, and the fallback when the tenant-wide read failed
             if ($groupConnectedSites.Count -le $targetedLookupThreshold -or $tenantWideError) {
-                Write-Host -ForegroundColor Cyan "Retrieving the Microsoft 365 group of $($groupConnectedSites.Count) group-connected site(s)..."
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Retrieving the Microsoft 365 group of $($groupConnectedSites.Count) group-connected site(s)..."
                 $targetedErrors = 0
 
                 foreach ($groupConnectedSite in $groupConnectedSites) {
@@ -1946,7 +1946,7 @@ function Get-SPOSiteReport {
                 }
             }
 
-            Write-Host -ForegroundColor Cyan "Microsoft 365 groups matched to their site: $($m365GroupsLookup.Count) of $($groupConnectedSites.Count)"
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Microsoft 365 groups matched to their site: $($m365GroupsLookup.Count) of $($groupConnectedSites.Count)"
 
             if ($m365GroupsLookup.Count -eq 0) {
                 # Nothing could be read: the report goes on, the group findings say 'not collected'
@@ -1976,7 +1976,7 @@ function Get-SPOSiteReport {
                 $activeSitesLookup[$activeSitesUrl] = $activeSitesValues
             }
         }
-        Write-Host -ForegroundColor Cyan "Active sites list of the admin center: $($activeSitesLookup.Count) site(s)"
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Active sites list of the admin center: $($activeSitesLookup.Count) site(s)"
     }
     catch {
         Write-Warning "Unable to read the Active sites list of the SharePoint admin center: $($_.Exception.Message.Trim()). The SiteCreatedDate, CreatedBy, LastActivityDate, FilesCount, FilesViewedOrEdited, PageViews, PagesVisited, ChannelSitesCount, CreatedFrom and IBMode columns will be empty."
@@ -2021,7 +2021,7 @@ function Get-SPOSiteReport {
     $needPerSite = $IncludeSiteAdmins.IsPresent -or $IncludeSiteMembers.IsPresent -or $IncludeSiteVisitors.IsPresent -or $IncludeSharingLinks.IsPresent -or $RegionalSettingsDetails.IsPresent -or $IncludeEveryoneAccess.IsPresent
 
     if ($needPerSite) {
-        Write-Host -ForegroundColor Cyan "Collecting site-level data with $ThrottleLimit concurrent connection(s)..."
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Collecting site-level data with $ThrottleLimit concurrent connection(s)..."
 
         # Progress of the parallel pass: results stream out of ForEach-Object -Parallel as each site
         # completes, so counting them downstream gives a live counter. One console line every 10 % only:
@@ -2275,12 +2275,12 @@ function Get-SPOSiteReport {
             $perSiteDone++
             if ($perSiteDone % $perSiteStep -eq 0 -and $perSiteDone -lt $perSiteTotal) {
                 $remaining = [timespan]::FromSeconds(($perSiteStopwatch.Elapsed.TotalSeconds / $perSiteDone) * ($perSiteTotal - $perSiteDone))
-                Write-Host -ForegroundColor Cyan "  Site-level data: $perSiteDone / $perSiteTotal site(s) ($([int]($perSiteDone / $perSiteTotal * 100)) %), about $($remaining.ToString('hh\:mm\:ss')) remaining"
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')]   Site-level data: $perSiteDone / $perSiteTotal site(s) ($([int]($perSiteDone / $perSiteTotal * 100)) %), about $($remaining.ToString('hh\:mm\:ss')) remaining"
             }
             $_
         }
 
-        Write-Host -ForegroundColor Cyan "Site-level data collected for $perSiteDone site(s) in $($perSiteStopwatch.Elapsed.ToString('hh\:mm\:ss'))."
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Site-level data collected for $perSiteDone site(s) in $($perSiteStopwatch.Elapsed.ToString('hh\:mm\:ss'))."
 
         foreach ($perSite in $perSiteResults) {
             $perSiteLookup[$perSite.Url] = $perSite
@@ -2307,7 +2307,7 @@ function Get-SPOSiteReport {
     $mergeTotal = [math]::Max(1, $spoSites.Count)
     $mergeStep = [math]::Max(1, [math]::Ceiling($mergeTotal / 10))
     $mergeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-    Write-Host -ForegroundColor Cyan 'Resolving rights and Microsoft 365 groups...'
+    Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Resolving rights and Microsoft 365 groups..."
 
     foreach ($spoSite in $spoSites) {
         Write-Verbose "Get details for SharePoint site $($spoSite.Url)"
@@ -2315,7 +2315,7 @@ function Get-SPOSiteReport {
         $mergeIndex++
         if ($mergeIndex % $mergeStep -eq 0 -and $mergeIndex -lt $mergeTotal) {
             $remaining = [timespan]::FromSeconds(($mergeStopwatch.Elapsed.TotalSeconds / $mergeIndex) * ($mergeTotal - $mergeIndex))
-            Write-Host -ForegroundColor Cyan "  Rights and groups: $mergeIndex / $mergeTotal site(s) ($([int]($mergeIndex / $mergeTotal * 100)) %), about $($remaining.ToString('hh\:mm\:ss')) remaining"
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')]   Rights and groups: $mergeIndex / $mergeTotal site(s) ($([int]($mergeIndex / $mergeTotal * 100)) %), about $($remaining.ToString('hh\:mm\:ss')) remaining"
         }
 
         # Init variables for each site to avoid leaking values from the previous iteration
@@ -2655,7 +2655,7 @@ function Get-SPOSiteReport {
     # Microsoft Graph, over the PnP app-only connection already open - no Microsoft Graph PowerShell session.
     # Done after the merge loop because it reads the resolved admins (group claims expanded to their users).
     if ($IncludeSiteAdminsActivity.IsPresent) {
-        Write-Host -ForegroundColor Cyan "Checking the activity of the site collection administrators (inactive = no sign-in for $InactiveDaysThreshold days)..."
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Checking the activity of the site collection administrators (inactive = no sign-in for $InactiveDaysThreshold days)..."
 
         $adminActivityCache = @{}
         $signInActivityAvailable = $true
@@ -2670,7 +2670,7 @@ function Get-SPOSiteReport {
         foreach ($siteInfo in $spoSitesInfosArray) {
             $activityIndex++
             if ($activityIndex % $activityStep -eq 0 -and $activityIndex -lt $activityTotal) {
-                Write-Host -ForegroundColor Cyan "  Admin activity: $activityIndex / $activityTotal site(s) ($([int]($activityIndex / $activityTotal * 100)) %), $($adminActivityCache.Count) distinct admin(s) checked"
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')]   Admin activity: $activityIndex / $activityTotal site(s) ($([int]($activityIndex / $activityTotal * 100)) %), $($adminActivityCache.Count) distinct admin(s) checked"
             }
 
             $activeCount = $null
@@ -2789,7 +2789,7 @@ function Get-SPOSiteReport {
             $siteInfo | Add-Member -NotePropertyName 'SiteAdminsActivityStatus' -NotePropertyValue $activityStatus -Force
         }
 
-        Write-Host -ForegroundColor Cyan "Site admins checked: $($adminActivityCache.Count) distinct account(s)."
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Site admins checked: $($adminActivityCache.Count) distinct account(s)."
 
         if ($activityLookupErrorCount -gt 0) {
             Write-Host -ForegroundColor Yellow "The activity of some admins could not be determined on $activityLookupErrorCount site(s) (SiteAdminsActivityStatus = PARTIAL, see SiteAdminsNotActive): 'Lookup failed' usually means the app registration lacks the Microsoft Graph application permission User.Read.All, 'Not in the usage report' an account absent from the Microsoft 365 usage report (often unlicensed). Run with -Verbose for details."
@@ -2799,7 +2799,7 @@ function Get-SPOSiteReport {
     # Disconnect-PnPOnline cannot target a specific connection; releasing the variable disposes it
     $adminConnection = $null
 
-    Write-Host -ForegroundColor Green "Processed $($spoSitesInfosArray.Count) SharePoint Online site(s)."
+    Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Processed $($spoSitesInfosArray.Count) SharePoint Online site(s)."
 
     if ($geoEnumerationErrorCount -gt 0) {
         Write-Host -ForegroundColor Yellow "Site enumeration failed for $geoEnumerationErrorCount geo location(s) - their sites are entirely missing from this report. Run with -Verbose to see each failing geo."
@@ -2833,10 +2833,10 @@ function Get-SPOSiteReport {
         $sitesWithLinks = @($spoSitesInfosArray | Where-Object { $_.SharingLinksTotalCount -gt 0 })
 
         if ($sitesWithLinks.Count -eq 0) {
-            Write-Host -ForegroundColor Cyan 'No site holds a sharing link: skipping the file-level sharing link collection.'
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] No site holds a sharing link: skipping the file-level sharing link collection."
         }
         else {
-            Write-Host -ForegroundColor Cyan "Collecting the file-level sharing links of $($sitesWithLinks.Count) site(s) holding at least one link..."
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Collecting the file-level sharing links of $($sitesWithLinks.Count) site(s) holding at least one link..."
 
             $sharingLinkParams = $pnpAuthParams.Clone()
             # Get-SPOSharingLinkReport names the tenant parameter Tenant and the certificate the same way,
@@ -2948,10 +2948,10 @@ function Get-SPOSiteReport {
             # every other sheet untouched - copying the template first is the officially documented way
             # to use it: the copy becomes the report, with the template's other sheets/formatting intact.
             Copy-Item -Path $ExcelTemplatePath -Destination $excelFilePath -Force
-            Write-Host -ForegroundColor Cyan "Using Excel template: $ExcelTemplatePath"
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Using Excel template: $ExcelTemplatePath"
         }
 
-        Write-Host -ForegroundColor Cyan 'Exporting SharePoint sites to Excel...'
+        Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Exporting SharePoint sites to Excel..."
 
         # SharingLinksDetails holds a collection, which a spreadsheet cell cannot represent (it would render
         # as the type name). It is dropped from the main worksheet and written to its own sheet below, where
@@ -2966,7 +2966,7 @@ function Get-SPOSiteReport {
         $sitesToExport | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SharePoint-SiteReport' -TableStyle Light9
 
         if ($IncludeSharingLinksDetails.IsPresent -and $sharingLinksDetailsArray.Count -gt 0) {
-            Write-Host -ForegroundColor Cyan "Exporting $($sharingLinksDetailsArray.Count) sharing link(s) to the SharePoint-SharingLinks worksheet..."
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Exporting $($sharingLinksDetailsArray.Count) sharing link(s) to the SharePoint-SharingLinks worksheet..."
             $sharingLinksDetailsArray | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SharePoint-SharingLinks' -TableStyle Light9
         }
 
@@ -2981,7 +2981,7 @@ function Get-SPOSiteReport {
         }
 
         Add-PS365ExcelAboutSheet -Path $excelFilePath
-        Write-Host -ForegroundColor Green 'Excel report exported to:'
+        Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Excel report exported to:"
         Write-Host -ForegroundColor White "  $excelFilePath"
     }
 
@@ -3285,7 +3285,7 @@ PS365_BRAND_SCRIPT
 
         Write-Verbose "HTML report file path: $htmlFilePath"
         $html | Out-File -FilePath $htmlFilePath -Encoding UTF8
-        Write-Host -ForegroundColor Green 'HTML report exported to:'
+        Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] HTML report exported to:"
         Write-Host -ForegroundColor White "  $htmlFilePath"
         Invoke-Item -Path $htmlFilePath
     }
