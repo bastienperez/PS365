@@ -26,6 +26,15 @@
 
 	Returns only mailboxes with inbox rules that forward emails.
 
+	.PARAMETER ThrottleLimit
+	Number of mailboxes whose inbox rules are read at the same time (default 10). Parallel processing needs PowerShell 7 and Exchange Online; otherwise, or with 1, the mailboxes are read one by one.
+	Mailboxes that fail in parallel are read again sequentially.
+
+	.EXAMPLE
+	Get-ExMailboxForwarding -InboxRulesOnly -ThrottleLimit 5
+
+	Reads the inbox rules of 5 mailboxes at a time.
+
 	.PARAMETER ExportToExcel
 	If specified, exports the results to an Excel file in the user's profile directory.
 
@@ -66,6 +75,10 @@ function Get-ExMailboxForwarding {
 
         [Parameter(Mandatory = $false)]
         [switch]$InboxRulesOnly,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(1, 20)]
+        [int]$ThrottleLimit = 10,
 
         [Parameter(Mandatory = $false)]
         [switch]$ExportToExcel,
@@ -411,11 +424,52 @@ function Get-ExMailboxForwarding {
         }
         $i = 0
         if (-not($ForwardingAndForwardingSMTPOnly)) {
-            foreach ($mailbox in $mailboxesList) {
-                $i++
-                Write-Host -ForegroundColor cyan "Processing Inbox rules - $($mailbox.Name) - $($mailbox.PrimarySMTPAddress) [$i/$($mailboxesList.count)]"
+            # Inbox rules read in parallel (PowerShell 7 + Exchange Online): each thread imports the temporary module
+            # created by Connect-ExchangeOnline, which reuses the connection of this session.
+            # Mailboxes that fail in parallel are read again sequentially in the loop below.
+            $prefetchedInboxRules = @{}
+            $exoModulePath = $null
+            if ($PSVersionTable.PSVersion.Major -ge 7 -and -not $ExchangeOnPremise -and $ThrottleLimit -gt 1 -and $mailboxesList.Count -gt 1) {
+                $exoModulePath = (Get-Command -Name Get-InboxRule -ErrorAction SilentlyContinue).Module.Path
+            }
 
-                $inboxForwardRules = @(Get-InboxRule -Mailbox "$($mailbox.DistinguishedName)" | Where-Object { ($null -ne $_.ForwardTo) -or ($null -ne $_.ForwardAsAttachmentTo) -or ($null -ne $_.RedirectTo) -or ($_.SendTextMessageNotificationTo.count -gt 0) }) | Select-Object Identity, Enabled, ForwardTo, ForwardAsAttachmentTo, RedirectTo, SendTextMessageNotificationTo, Description, Priority
+            if ($exoModulePath) {
+                Write-Host -ForegroundColor Cyan "Processing Inbox rules of $($mailboxesList.Count) mailbox(es) with $ThrottleLimit concurrent thread(s)"
+                $progress = [hashtable]::Synchronized(@{ Count = 0 })
+                $mailboxesCount = $mailboxesList.Count
+
+                $parallelResults = $mailboxesList | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
+                    $mailbox = $_
+                    $sync = $using:progress
+                    [System.Threading.Monitor]::Enter($sync.SyncRoot)
+                    try { $sync.Count++; $index = $sync.Count } finally { [System.Threading.Monitor]::Exit($sync.SyncRoot) }
+                    Write-Host -ForegroundColor Cyan "Processing Inbox rules - $($mailbox.Name) - $($mailbox.PrimarySMTPAddress) [$index/$($using:mailboxesCount)]"
+
+                    try {
+                        Import-Module -Name $using:exoModulePath -DisableNameChecking -WarningAction SilentlyContinue -ErrorAction Stop
+                        $rules = @(Get-InboxRule -Mailbox "$($mailbox.DistinguishedName)" -IncludeHidden -ErrorAction Stop | Where-Object { ($null -ne $_.ForwardTo) -or ($null -ne $_.ForwardAsAttachmentTo) -or ($null -ne $_.RedirectTo) -or ($_.SendTextMessageNotificationTo.count -gt 0) } | Select-Object Identity, Enabled, ForwardTo, ForwardAsAttachmentTo, RedirectTo, SendTextMessageNotificationTo, Description, Priority)
+                        [PSCustomObject]@{ DistinguishedName = [string]$mailbox.DistinguishedName; Rules = $rules }
+                    }
+                    catch {
+                        Write-Host -ForegroundColor Yellow "$($mailbox.PrimarySMTPAddress) - failed in parallel, will be retried sequentially: $($_.Exception.Message)"
+                    }
+                }
+
+                foreach ($parallelResult in $parallelResults) {
+                    $prefetchedInboxRules[$parallelResult.DistinguishedName] = $parallelResult.Rules
+                }
+            }
+
+            foreach ($mailbox in $mailboxesList) {
+                if ($prefetchedInboxRules.ContainsKey([string]$mailbox.DistinguishedName)) {
+                    $inboxForwardRules = @($prefetchedInboxRules[[string]$mailbox.DistinguishedName])
+                }
+                else {
+                    $i++
+                    Write-Host -ForegroundColor cyan "Processing Inbox rules - $($mailbox.Name) - $($mailbox.PrimarySMTPAddress) [$i/$($mailboxesList.count - $prefetchedInboxRules.Count)]"
+
+                    $inboxForwardRules = @(Get-InboxRule -Mailbox "$($mailbox.DistinguishedName)" -IncludeHidden | Where-Object { ($null -ne $_.ForwardTo) -or ($null -ne $_.ForwardAsAttachmentTo) -or ($null -ne $_.RedirectTo) -or ($_.SendTextMessageNotificationTo.count -gt 0) }) | Select-Object Identity, Enabled, ForwardTo, ForwardAsAttachmentTo, RedirectTo, SendTextMessageNotificationTo, Description, Priority
+                }
 
                 if ($inboxForwardRules.count -gt 0) {
                     Write-Host -ForegroundColor yellow "$($mailbox.Name) - $($mailbox.PrimarySMTPAddress) - $(($inboxForwardRules ).count) forward rule(s) found"

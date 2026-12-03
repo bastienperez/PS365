@@ -4,7 +4,7 @@ document type: cmdlet
 HelpUri: https://ps365.clidsys.com/docs/commands/Get-ExMailboxForwarding
 Locale: en-US
 Module Name: PS365
-ms.date: 11/06/2026
+ms.date: 12/03/2026
 sidebarTitle: Get-ExMailboxForwarding
 title: Get-ExMailboxForwarding
 ---
@@ -19,8 +19,8 @@ Get mailbox forwarding configuration
 
 ```powershell
 Get-ExMailboxForwarding [[-Identity] <string[]>]
- [-ForwardingAndForwardingSMTPOnly] [-InboxRulesOnly] [-ExportToExcel]
- [-ExportPath <string>] [-ExchangeOnPremise]
+ [-ForwardingAndForwardingSMTPOnly] [-InboxRulesOnly] [-ThrottleLimit <int>]
+ [-ExportToExcel] [-ExportPath <string>] [-ExchangeOnPremise]
 ```
 
 
@@ -63,6 +63,14 @@ Get-ExMailboxForwarding -InboxRulesOnly
 Returns only mailboxes with inbox rules that forward emails.
 
 ### EXAMPLE 5
+
+```powershell
+Get-ExMailboxForwarding -InboxRulesOnly -ThrottleLimit 5
+```
+
+Reads the inbox rules of 5 mailboxes at a time.
+
+### EXAMPLE 6
 
 ```powershell
 Get-ExMailboxForwarding -ExportToExcel
@@ -184,6 +192,29 @@ _Not documented._
 ```yaml
 Type: System.Management.Automation.SwitchParameter
 DefaultValue: False
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -ThrottleLimit
+
+Number of mailboxes whose inbox rules are read at the same time (default 10).
+Parallel processing needs PowerShell 7 and Exchange Online; otherwise, or with 1, the mailboxes are read one by one.
+Mailboxes that fail in parallel are read again sequentially.
+
+```yaml
+Type: System.Int32
+DefaultValue: 10
 SupportsWildcards: false
 Aliases: []
 ParameterSets:
