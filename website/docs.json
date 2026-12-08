@@ -253,9 +253,11 @@
       {
         "group": "Share Point",
         "pages": [
+          "docs/commands/Get-SPOneDriveMoveStatus",
           "docs/commands/Get-SPOSharingLinkReport",
           "docs/commands/Get-SPOSiteReport",
-          "docs/commands/Get-SPOStorageReport"
+          "docs/commands/Get-SPOStorageReport",
+          "docs/commands/Move-SPOneDriveToPreferredDataLocation"
         ]
       },
       {
