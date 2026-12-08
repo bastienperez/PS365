@@ -269,9 +269,8 @@ function Get-MgApplicationSAML {
     }
 
     $permissionsNeeded = @('Application.Read.All')
-    if ($RunFromAzureAutomation.IsPresent) {
-        $permissionsNeeded += 'Mail.Send'
-    }
+    # Mail.Send is not checked: the send right often comes from Exchange RBAC for Applications,
+    # which does not put the Mail.Send role in the token. A failed send is reported as a warning.
     if ($IncludeSignInStats.IsPresent) {
         $permissionsNeeded += 'AuditLog.Read.All'
     }
@@ -314,12 +313,7 @@ function Get-MgApplicationSAML {
         $currentScopes = (Get-MgContext).Scopes
         $missingPermissions = $permissionsNeeded | Where-Object { $_ -notin $currentScopes }
         if ($missingPermissions) {
-            # Mail.Send is non-blocking: the send right can come from Exchange (RBAC for Applications) without the Graph role in the token.
-            # The send is attempted anyway and a failure is reported as a warning.
-            if ($missingPermissions -contains 'Mail.Send') {
-                Write-Warning "The token has no 'Mail.Send' Graph role. Sending the notification anyway (it works if the right comes from Exchange RBAC for Applications)."
-            }
-            $criticalMissing = $missingPermissions | Where-Object { $_ -notin @('AuditLog.Read.All', 'Mail.Send') }
+            $criticalMissing = $missingPermissions | Where-Object { $_ -ne 'AuditLog.Read.All' }
             if ($criticalMissing) {
                 Write-Error "The managed identity is missing the following required Graph permissions: $($criticalMissing -join ', '). Please grant these permissions to the managed identity and try again."
                 return

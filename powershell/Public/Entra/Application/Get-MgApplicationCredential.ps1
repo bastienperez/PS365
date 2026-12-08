@@ -233,9 +233,8 @@ function Get-MgApplicationCredential {
     }
     
     $permissionsNeeded = @('Application.Read.All')
-    if ($RunFromAzureAutomation.IsPresent) {
-        $permissionsNeeded += 'Mail.Send'
-    }
+    # Mail.Send is not checked: the send right often comes from Exchange RBAC for Applications,
+    # which does not put the Mail.Send role in the token. A failed send is reported as a warning.
 
     # Version check for Azure Automation before connecting
     if ($RunFromAzureAutomation.IsPresent) {
@@ -274,14 +273,8 @@ function Get-MgApplicationCredential {
     if ($RunFromAzureAutomation.IsPresent) {
         $currentScopes = (Get-MgContext).Scopes
         $missingPermissions = $permissionsNeeded | Where-Object { $_ -notin $currentScopes }
-        # Mail.Send is non-blocking: the send right can come from Exchange (RBAC for Applications) without the Graph role in the token.
-        # The send is attempted anyway and a failure is reported as a warning.
-        if ($missingPermissions -contains 'Mail.Send') {
-            Write-Warning "The token has no 'Mail.Send' Graph role. Sending the notification anyway (it works if the right comes from Exchange RBAC for Applications)."
-        }
-        $criticalMissing = $missingPermissions | Where-Object { $_ -ne 'Mail.Send' }
-        if ($criticalMissing) {
-            Write-Error "The managed identity is missing the following required Graph permissions: $($criticalMissing -join ', '). Please grant these permissions to the managed identity and try again."
+        if ($missingPermissions) {
+            Write-Error "The managed identity is missing the following required Graph permissions: $($missingPermissions -join ', '). Please grant these permissions to the managed identity and try again."
             return
         }
     }

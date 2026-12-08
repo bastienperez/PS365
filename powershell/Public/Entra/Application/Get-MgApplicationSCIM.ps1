@@ -228,9 +228,8 @@ function Get-MgApplicationSCIM {
     }
 
     $permissionsNeeded = [System.Collections.Generic.List[string]]@('Application.Read.All', 'Synchronization.Read.All')
-    if ($RunFromAzureAutomation.IsPresent) {
-        $permissionsNeeded.Add('Mail.Send')
-    }
+    # Mail.Send is not checked: the send right often comes from Exchange RBAC for Applications,
+    # which does not put the Mail.Send role in the token. A failed send is reported as a warning.
     if ($IncludeFailedObjects.IsPresent) {
         $permissionsNeeded.Add('AuditLog.Read.All')
     }
