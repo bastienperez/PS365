@@ -4,7 +4,7 @@ document type: cmdlet
 HelpUri: https://ps365.clidsys.com/docs/commands/Get-MgApplicationSAML
 Locale: en-US
 Module Name: PS365
-ms.date: 11/03/2026
+ms.date: 12/08/2026
 sidebarTitle: Get-MgApplicationSAML
 title: Get-MgApplicationSAML
 ---
@@ -22,7 +22,7 @@ Retrieves all Entra ID applications configured for SAML SSO.
 ```powershell
 Get-MgApplicationSAML [-ForceNewToken] [-ExportToExcel] [-ExportPath <string>]
  [-RunFromAzureAutomation] [-ExpirationThresholdDays <int>]
- [-NotificationRecipient <string>] [-NotificationSender <string>]
+ [-NotificationRecipient <string[]>] [-NotificationSender <string>]
  [-IncludeSignInStats] [-DisableParallel] [-ThrottleLimit <int>]
  [-UseBatchRequest]
 ```
@@ -32,7 +32,7 @@ Get-MgApplicationSAML [-ForceNewToken] [-ExportToExcel] [-ExportPath <string>]
 ```powershell
 Get-MgApplicationSAML [-ObjectID <string>] [-ForceNewToken] [-ExportToExcel]
  [-ExportPath <string>] [-RunFromAzureAutomation]
- [-ExpirationThresholdDays <int>] [-NotificationRecipient <string>]
+ [-ExpirationThresholdDays <int>] [-NotificationRecipient <string[]>]
  [-NotificationSender <string>] [-IncludeSignInStats] [-DisableParallel]
  [-ThrottleLimit <int>] [-UseBatchRequest]
 ```
@@ -42,7 +42,7 @@ Get-MgApplicationSAML [-ObjectID <string>] [-ForceNewToken] [-ExportToExcel]
 ```powershell
 Get-MgApplicationSAML [-DisplayName <string>] [-ForceNewToken] [-ExportToExcel]
  [-ExportPath <string>] [-RunFromAzureAutomation]
- [-ExpirationThresholdDays <int>] [-NotificationRecipient <string>]
+ [-ExpirationThresholdDays <int>] [-NotificationRecipient <string[]>]
  [-NotificationSender <string>] [-IncludeSignInStats] [-DisableParallel]
  [-ThrottleLimit <int>] [-UseBatchRequest]
 ```
@@ -170,6 +170,26 @@ Get-MgApplicationSAML -RunFromAzureAutomation -ExpirationThresholdDays 7 -Notifi
 ```
 
 Gets all SAML applications using managed identity and sends email notification for certificates expiring within 7 days.
+
+### EXAMPLE 13
+
+```powershell
+Import-Module PS365
+Get-MgApplicationSAML -RunFromAzureAutomation -ExpirationThresholdDays 30 -NotificationSender 'automation@contoso.com' -NotificationRecipient 'a@contoso.com;b@contoso.com'
+```
+
+Azure Automation runbook with the system-assigned managed identity: the function connects with Connect-MgGraph -Identity and sends the notification to two recipients.
+The managed identity needs the Graph application permission Application.Read.All.
+The send right can be the Graph Mail.Send permission or Exchange RBAC for Applications (role Application Mail.Send), which is not checked.
+
+### EXAMPLE 14
+
+```powershell
+' -NoWelcome
+Get-MgApplicationSAML -RunFromAzureAutomation -ExpirationThresholdDays 30 -NotificationSender 'automation@contoso.com' -NotificationRecipient 'a@contoso.com;b@contoso.com'
+```
+
+Azure Automation runbook with a user-assigned managed identity: connect first, the function reuses the existing session.
 
 ## PARAMETERS
 
@@ -330,10 +350,11 @@ HelpMessage: ''
 
 ### -NotificationRecipient
 
-(Required when RunFromAzureAutomation is enabled) Email address to receive expiration notifications.
+(Required when RunFromAzureAutomation is enabled) One or more email addresses to receive expiration notifications.
+Pass an array, or one string separated by commas or semicolons.
 
 ```yaml
-Type: System.String
+Type: System.String[]
 DefaultValue: ''
 SupportsWildcards: false
 Aliases: []

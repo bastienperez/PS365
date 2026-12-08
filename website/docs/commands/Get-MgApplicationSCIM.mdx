@@ -4,7 +4,7 @@ document type: cmdlet
 HelpUri: https://ps365.clidsys.com/docs/commands/Get-MgApplicationSCIM
 Locale: en-US
 Module Name: PS365
-ms.date: 11/03/2026
+ms.date: 12/08/2026
 sidebarTitle: Get-MgApplicationSCIM
 title: Get-MgApplicationSCIM
 ---
@@ -22,7 +22,7 @@ Retrieves all Entra ID applications configured for SCIM provisioning.
 ```powershell
 Get-MgApplicationSCIM [-ExcludeAttributeMappings] [-IncludeFailedObjects]
  [-ForceNewToken] [-ExportToExcel] [-ExportPath <string>]
- [-RunFromAzureAutomation] [-NotificationRecipient <string>]
+ [-RunFromAzureAutomation] [-NotificationRecipient <string[]>]
  [-NotificationSender <string>] [-DisableParallel] [-ThrottleLimit <int>]
  [-UseBatchRequest] [-EntraCloudSync]
 ```
@@ -33,7 +33,7 @@ Get-MgApplicationSCIM [-ExcludeAttributeMappings] [-IncludeFailedObjects]
 Get-MgApplicationSCIM [-ObjectID <string>] [-ExcludeAttributeMappings]
  [-IncludeFailedObjects] [-ForceNewToken] [-ExportToExcel]
  [-ExportPath <string>] [-RunFromAzureAutomation]
- [-NotificationRecipient <string>] [-NotificationSender <string>]
+ [-NotificationRecipient <string[]>] [-NotificationSender <string>]
  [-DisableParallel] [-ThrottleLimit <int>] [-UseBatchRequest] [-EntraCloudSync]
 ```
 
@@ -43,7 +43,7 @@ Get-MgApplicationSCIM [-ObjectID <string>] [-ExcludeAttributeMappings]
 Get-MgApplicationSCIM [-DisplayName <string>] [-ExcludeAttributeMappings]
  [-IncludeFailedObjects] [-ForceNewToken] [-ExportToExcel]
  [-ExportPath <string>] [-RunFromAzureAutomation]
- [-NotificationRecipient <string>] [-NotificationSender <string>]
+ [-NotificationRecipient <string[]>] [-NotificationSender <string>]
  [-DisableParallel] [-ThrottleLimit <int>] [-UseBatchRequest] [-EntraCloudSync]
 ```
 
@@ -143,6 +143,26 @@ Get-MgApplicationSCIM -RunFromAzureAutomation -NotificationRecipient 'admin@comp
 ```
 
 Gets all SCIM provisioning jobs using managed identity and sends a health report for apps with synchronization issues.
+
+### EXAMPLE 12
+
+```powershell
+Import-Module PS365
+Get-MgApplicationSCIM -RunFromAzureAutomation -NotificationSender 'automation@contoso.com' -NotificationRecipient 'a@contoso.com;b@contoso.com'
+```
+
+Azure Automation runbook with the system-assigned managed identity: the function connects with Connect-MgGraph -Identity and sends the notification to two recipients.
+The managed identity needs the Graph application permission Application.Read.All, Synchronization.Read.All.
+The send right can be the Graph Mail.Send permission or Exchange RBAC for Applications (role Application Mail.Send), which is not checked.
+
+### EXAMPLE 13
+
+```powershell
+' -NoWelcome
+Get-MgApplicationSCIM -RunFromAzureAutomation -NotificationSender 'automation@contoso.com' -NotificationRecipient 'a@contoso.com;b@contoso.com'
+```
+
+Azure Automation runbook with a user-assigned managed identity: connect first, the function reuses the existing session.
 
 ## PARAMETERS
 
@@ -326,10 +346,11 @@ HelpMessage: ''
 
 ### -NotificationRecipient
 
-(Required when RunFromAzureAutomation is enabled) Email address to receive synchronization health notifications.
+(Required when RunFromAzureAutomation is enabled) One or more email addresses to receive synchronization health notifications.
+Pass an array, or one string separated by commas or semicolons.
 
 ```yaml
-Type: System.String
+Type: System.String[]
 DefaultValue: ''
 SupportsWildcards: false
 Aliases: []
