@@ -49,7 +49,7 @@
     (Required when RunFromAzureAutomation is enabled) Number of days threshold for expiration notification. Default is 30 days. Only the active signing certificate of each application is counted.
 
     .PARAMETER NotificationRecipient
-    (Required when RunFromAzureAutomation is enabled) Email address to receive expiration notifications.
+    (Required when RunFromAzureAutomation is enabled) One or more email addresses to receive expiration notifications. Pass an array, or one string separated by commas or semicolons.
 
     .PARAMETER NotificationSender
     (Required when RunFromAzureAutomation is enabled) Email address of the sender for expiration notifications.
@@ -172,7 +172,7 @@ function Get-MgApplicationSAML {
         [int]$ExpirationThresholdDays = 30,
 
         [Parameter(Mandatory = $false)]
-        [string]$NotificationRecipient,
+        [string[]]$NotificationRecipient,
 
         [Parameter(Mandatory = $false)]
         [string]$NotificationSender,
@@ -208,7 +208,9 @@ function Get-MgApplicationSAML {
 
     # Validate notification parameters
     if ($RunFromAzureAutomation.IsPresent) {
-        if ([string]::IsNullOrWhiteSpace($NotificationRecipient)) {
+        # Accepts several addresses: an array, or one string separated by commas or semicolons (Azure Automation runbook input)
+        $NotificationRecipient = @($NotificationRecipient -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($NotificationRecipient.Count -eq 0) {
             Write-Error 'NotificationRecipient parameter is required when RunFromAzureAutomation is enabled.'
             return
         }
@@ -312,7 +314,12 @@ function Get-MgApplicationSAML {
         $currentScopes = (Get-MgContext).Scopes
         $missingPermissions = $permissionsNeeded | Where-Object { $_ -notin $currentScopes }
         if ($missingPermissions) {
-            $criticalMissing = $missingPermissions | Where-Object { $_ -ne 'AuditLog.Read.All' }
+            # Mail.Send is non-blocking: the send right can come from Exchange (RBAC for Applications) without the Graph role in the token.
+            # The send is attempted anyway and a failure is reported as a warning.
+            if ($missingPermissions -contains 'Mail.Send') {
+                Write-Warning "The token has no 'Mail.Send' Graph role. Sending the notification anyway (it works if the right comes from Exchange RBAC for Applications)."
+            }
+            $criticalMissing = $missingPermissions | Where-Object { $_ -notin @('AuditLog.Read.All', 'Mail.Send') }
             if ($criticalMissing) {
                 Write-Error "The managed identity is missing the following required Graph permissions: $($criticalMissing -join ', '). Please grant these permissions to the managed identity and try again."
                 return
@@ -897,9 +904,11 @@ function Get-MgApplicationSAML {
                         content     = $emailBody
                     }
                     toRecipients = @(
-                        @{
-                            emailAddress = @{
-                                address = $NotificationRecipient
+                        $NotificationRecipient | ForEach-Object {
+                            @{
+                                emailAddress = @{
+                                    address = $_
+                                }
                             }
                         }
                     )
@@ -915,7 +924,7 @@ function Get-MgApplicationSAML {
                 ErrorAction = 'Stop'
             }
             $null = Invoke-MgGraphRequest @mailParams
-            Write-Host -ForegroundColor Green "Expiration notification email sent successfully to $NotificationRecipient"
+            Write-Host -ForegroundColor Green "Expiration notification email sent successfully to $($NotificationRecipient -join ', ')"
         }
         catch {
             Write-Warning "Failed to send notification email: $($_.Exception.Message)"

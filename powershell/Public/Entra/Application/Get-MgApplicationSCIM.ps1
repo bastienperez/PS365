@@ -37,7 +37,7 @@
     https://github.com/microsoftgraph/msgraph-sdk-powershell/issues/3166
 
     .PARAMETER NotificationRecipient
-    (Required when RunFromAzureAutomation is enabled) Email address to receive synchronization health notifications.
+    (Required when RunFromAzureAutomation is enabled) One or more email addresses to receive synchronization health notifications. Pass an array, or one string separated by commas or semicolons.
 
     .PARAMETER NotificationSender
     (Required when RunFromAzureAutomation is enabled) Email address of the sender for synchronization health notifications.
@@ -157,7 +157,7 @@ function Get-MgApplicationSCIM {
         [switch]$RunFromAzureAutomation,
 
         [Parameter(Mandatory = $false)]
-        [string]$NotificationRecipient,
+        [string[]]$NotificationRecipient,
 
         [Parameter(Mandatory = $false)]
         [string]$NotificationSender,
@@ -197,7 +197,9 @@ function Get-MgApplicationSCIM {
 
     # Validate notification parameters
     if ($RunFromAzureAutomation.IsPresent) {
-        if ([string]::IsNullOrWhiteSpace($NotificationRecipient)) {
+        # Accepts several addresses: an array, or one string separated by commas or semicolons (Azure Automation runbook input)
+        $NotificationRecipient = @($NotificationRecipient -split '[,;]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($NotificationRecipient.Count -eq 0) {
             Write-Error 'NotificationRecipient parameter is required when RunFromAzureAutomation is enabled.'
             return
         }
@@ -1057,9 +1059,11 @@ function Get-MgApplicationSCIM {
                         content     = $emailBody
                     }
                     toRecipients = @(
-                        @{
-                            emailAddress = @{
-                                address = $NotificationRecipient
+                        $NotificationRecipient | ForEach-Object {
+                            @{
+                                emailAddress = @{
+                                    address = $_
+                                }
                             }
                         }
                     )
@@ -1075,7 +1079,7 @@ function Get-MgApplicationSCIM {
                 ErrorAction = 'Stop'
             }
             $null = Invoke-MgGraphRequest @mailParams
-            Write-Host -ForegroundColor Green "SCIM health notification email sent successfully to $NotificationRecipient"
+            Write-Host -ForegroundColor Green "SCIM health notification email sent successfully to $($NotificationRecipient -join ', ')"
         }
         catch {
             Write-Warning "Failed to send notification email: $($_.Exception.Message)"
