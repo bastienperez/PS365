@@ -734,7 +734,7 @@ function Get-MgApplicationCredential {
     <div class="footer">
         $emailFooter
         <hr style="border: none; border-top: 1px solid #d2d0ce; margin: 15px 0;">
-        <p><em>Generated on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') by Get-MgApplicationCredential - execution time: $executionTimeDisplay</em></p>
+        <p><em>Generated on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') by Get-MgApplicationCredential (<a href="https://ps365.clidsys.com" style="color:#323130;">PS365</a>) - execution time: $executionTimeDisplay</em></p>
     </div>
 </body>
 </html>
