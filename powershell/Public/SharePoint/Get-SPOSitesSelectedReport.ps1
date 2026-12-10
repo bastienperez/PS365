@@ -303,7 +303,23 @@ function Get-SPOSitesSelectedReport {
         $excelFilePath = Join-Path -Path $exportDirectory -ChildPath "$now-SPOSitesSelectedReport.xlsx"
 
         Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Exporting the Sites.Selected grants to Excel..."
-        $sitesSelectedArray | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SPO-SitesSelected' -TableStyle Light9
+        # An application name is chosen by the app owner (a third-party multi-tenant app included).
+        # Export-Excel writes a value starting with '=' as a formula, so any text starting with
+        # =, +, -, @, a tab or a carriage return gets a leading apostrophe in the file. The objects
+        # returned without -ExportToExcel keep their real values.
+        $excelRows = foreach ($row in $sitesSelectedArray) {
+            $safeRow = [ordered]@{}
+            foreach ($property in $row.PSObject.Properties) {
+                $value = $property.Value
+                if ($value -is [string] -and $value -match '^[=+\-@\t\r]') {
+                    $value = "'$value"
+                }
+                $safeRow[$property.Name] = $value
+            }
+            [PSCustomObject]$safeRow
+        }
+
+        $excelRows | Export-Excel -Path $excelFilePath -AutoSize -AutoFilter -WorksheetName 'SPO-SitesSelected' -TableStyle Light9
         Add-PS365ExcelAboutSheet -Path $excelFilePath
         Write-Host -ForegroundColor Green "[$(Get-Date -Format 'HH:mm:ss')] Excel report exported to:"
         Write-Host -ForegroundColor White "  $excelFilePath"
