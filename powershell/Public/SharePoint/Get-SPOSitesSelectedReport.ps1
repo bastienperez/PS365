@@ -164,6 +164,21 @@ function Get-SPOSitesSelectedReport {
         [switch]$IncludeOneDriveSites,
 
         [Parameter(Mandatory = $false)]
+        [ArgumentCompleter({
+                param($CommandName, $ParameterName, $WordToComplete, $CommandAst, $FakeBoundParameters)
+                # The 5-parameter positional signature above is mandated by ArgumentCompleter itself:
+                # only $WordToComplete is actually needed here, the rest must still be declared in order.
+                $null = $CommandName, $ParameterName, $CommandAst, $FakeBoundParameters
+
+                # Microsoft 365 Geography codes (PreferredDataLocation/PDL). Suggestions only, never
+                # enforced, so a future/unlisted PDL code still works (the runtime already warns on values
+                # that do not match any geo actually detected on the tenant).
+                @(
+                    'APC', 'AUS', 'AUT', 'BRA', 'CAN', 'CHL', 'DNK', 'EUR', 'FRA', 'DEU',
+                    'IND', 'IDN', 'ISR', 'ITA', 'JPN', 'KOR', 'MYS', 'MEX', 'NZL', 'NOR',
+                    'POL', 'QAT', 'ZAF', 'ESP', 'SWE', 'CHE', 'TWN', 'ARE', 'GBR', 'NAM'
+                ) | Where-Object { $_ -like "$WordToComplete*" }
+            })]
         [string[]]$ExcludeGeo,
 
         [Parameter(Mandatory = $false)]
