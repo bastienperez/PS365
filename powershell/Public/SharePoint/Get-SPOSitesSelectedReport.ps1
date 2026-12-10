@@ -13,7 +13,7 @@ function Get-SPOSitesSelectedReport {
 
     HOW IT WORKS
     1. Connects to the SharePoint admin center with the same app-only connection as Get-SPOSiteReport.
-    2. Lists the site collections with Get-PnPTenantSite (OneDrive sites are not included) and skips the
+    2. Lists the site collections with Get-PnPTenantSite (OneDrive sites only with IncludeOneDriveSites) and skips the
        redirect sites (template RedirectSite#0), which hold no grant of their own. With SiteUrl, only the
        given sites are read and the tenant-wide listing is skipped.
     3. For each site, reads the grants with Get-PnPEntraIDAppSitePermission (Get-PnPAzureADAppSitePermission
@@ -69,6 +69,10 @@ function Get-SPOSitesSelectedReport {
 
     .PARAMETER SiteUrl
     (Optional) One or more site URLs to audit instead of every site of the tenant.
+
+    .PARAMETER IncludeOneDriveSites
+    (Optional) Also audits the personal OneDrive sites. They are left out by default, as in the PnP sample:
+    a large tenant holds one OneDrive per user, which makes the run much longer. Ignored with SiteUrl.
 
     .PARAMETER ExportToExcel
     (Optional) Exports the result to an .xlsx file instead of returning the objects to the pipeline.
@@ -132,6 +136,9 @@ function Get-SPOSitesSelectedReport {
         [Parameter(Mandatory = $false)]
         [ValidateNotNullOrEmpty()]
         [string[]]$SiteUrl,
+
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeOneDriveSites,
 
         [Parameter(Mandatory = $false)]
         [switch]$ExportToExcel,
@@ -203,7 +210,7 @@ function Get-SPOSitesSelectedReport {
         Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Retrieving the SharePoint Online sites (can take several minutes on a large tenant)..."
 
         try {
-            $tenantSites = @(Get-PnPTenantSite -Connection $adminConnection -ErrorAction Stop)
+            $tenantSites = @(Get-PnPTenantSite -IncludeOneDriveSites:$IncludeOneDriveSites.IsPresent -Connection $adminConnection -ErrorAction Stop)
         }
         catch {
             Write-Warning "Unable to list the sites of the tenant: $_"
