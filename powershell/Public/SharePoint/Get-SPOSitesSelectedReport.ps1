@@ -20,6 +20,16 @@ function Get-SPOSitesSelectedReport {
        on older PnP.PowerShell versions). The list call leaves Roles empty (Microsoft Graph limit on the list
        endpoint), so every grant found is read again by its PermissionId to get its role.
 
+    MULTI-GEO TENANTS
+    As in Get-SPOSiteReport, every geo location of a Multi-Geo tenant is enumerated automatically (detected
+    with Get-PnPTenantInstance): one more PnP connection is opened per satellite geo admin center, its sites
+    are listed there, and the grants of each site are read on the connection of its own geo. The Geo column
+    gives the geo code of each row. On a single-geo tenant, or when the detection is unavailable, only the
+    default geo is read and Geo is 'Default'. Use ExcludeGeo to skip one or more geo locations.
+    An explicit AdminUrl targets that one geo on purpose: no Multi-Geo detection then. SiteUrl does not
+    resolve the geo of each URL either (same behaviour as Get-SPOSiteReport): the grants are read on the
+    connection of the admin center used and Geo is 'Default', even for a satellite site.
+
     A site that cannot be read (deleted, locked, access denied) is reported with a warning giving its URL and
     the error, and the run continues with the next site.
 
@@ -74,6 +84,13 @@ function Get-SPOSitesSelectedReport {
     (Optional) Also audits the personal OneDrive sites. They are left out by default, as in the PnP sample:
     a large tenant holds one OneDrive per user, which makes the run much longer. Ignored with SiteUrl.
 
+    .PARAMETER ExcludeGeo
+    (Optional) On a Multi-Geo tenant, excludes one or more geo locations from the automatic enumeration (see
+    MULTI-GEO TENANTS above), matched by their geo code (for example 'CHE', 'TWN', case-insensitive). A value
+    that does not match any detected geo is ignored with a warning; excluding every detected geo returns
+    nothing with a warning. Has no effect when SiteUrl or an explicit AdminUrl already restrict the report to
+    a single geo.
+
     .PARAMETER ExportToExcel
     (Optional) Exports the result to an .xlsx file instead of returning the objects to the pipeline.
 
@@ -96,6 +113,12 @@ function Get-SPOSitesSelectedReport {
     Get-SPOSitesSelectedReport -ClientId $clientId -Tenant 'contoso.onmicrosoft.com' -CertificateThumbprint $thumb -SiteUrl $urls
 
     Lists the Sites.Selected grants of these two sites only.
+
+    .EXAMPLE
+    Get-SPOSitesSelectedReport -ClientId $clientId -Tenant 'contoso.onmicrosoft.com' -CertificateThumbprint $thumb -ExcludeGeo 'CHE', 'TWN' -ExportToExcel
+
+    On a Multi-Geo tenant, audits every geo location except Switzerland and Taiwan, and exports the grants
+    with their Geo column to Excel.
 
     .LINK
     https://ps365.clidsys.com/docs/commands/Get-SPOSitesSelectedReport
@@ -141,6 +164,9 @@ function Get-SPOSitesSelectedReport {
         [switch]$IncludeOneDriveSites,
 
         [Parameter(Mandatory = $false)]
+        [string[]]$ExcludeGeo,
+
+        [Parameter(Mandatory = $false)]
         [switch]$ExportToExcel,
 
         [Parameter(Mandatory = $false, HelpMessage = 'Optional output directory for the Excel export (defaults to the user profile).')]
@@ -176,6 +202,8 @@ function Get-SPOSitesSelectedReport {
         $pnpAuthParams.Add('CertificateBase64Encoded', $CertificateBase64Encoded)
     }
 
+    # An explicit AdminUrl targets one geo on purpose: no Multi-Geo enumeration then
+    $adminUrlWasExplicit = [bool]$AdminUrl
     $AdminUrl = Resolve-SPOAdminUrl -AdminUrl $AdminUrl -Tenant $Tenant
 
     try {
@@ -203,32 +231,128 @@ function Get-SPOSitesSelectedReport {
         return
     }
 
+    if ($ExcludeGeo -and @($ExcludeGeo).Count -gt 0 -and ($SiteUrl -or $adminUrlWasExplicit)) {
+        Write-Warning 'ExcludeGeo has no effect here: SiteUrl and an explicit AdminUrl both already restrict the report to a single geo.'
+    }
+
+    # One entry per site to read: its URL, its geo and the PnP connection of that geo's admin center
+    [System.Collections.Generic.List[PSCustomObject]]$siteTargets = @()
+
     if ($SiteUrl) {
-        $siteUrls = @($SiteUrl | ForEach-Object { $_.Trim().TrimEnd('/') } | Where-Object { $_ } | Select-Object -Unique)
+        foreach ($url in @($SiteUrl | ForEach-Object { $_.Trim().TrimEnd('/') } | Where-Object { $_ } | Select-Object -Unique)) {
+            $siteTargets.Add([PSCustomObject]@{ Url = $url; Geo = 'Default'; Connection = $adminConnection })
+        }
     }
     else {
+        # Multi-Geo detection, same logic as Get-SPOGeoInstance in Get-SPOSiteReport (only when the admin
+        # URL was derived from the tenant). $null or empty means a single-geo tenant, or a PnP.PowerShell
+        # version without Get-PnPTenantInstance: the default geo is then read alone
+        [System.Collections.Generic.List[PSCustomObject]]$geoInstances = @()
+        if (-not $adminUrlWasExplicit) {
+            $rawGeoInstances = $null
+            try {
+                $rawGeoInstances = Get-PnPTenantInstance -Connection $adminConnection -ErrorAction Stop
+            }
+            catch {
+                Write-Verbose "Get-PnPTenantInstance failed or is unavailable (older PnP.PowerShell version?): $_"
+            }
+
+            foreach ($rawGeoInstance in @($rawGeoInstances | Where-Object { $_ })) {
+                $geoAdminUrl = $null
+                foreach ($propertyName in @('TenantAdminUrl', 'AdminUrl', 'Url', 'SPOAdminUrl')) {
+                    if ($rawGeoInstance.$propertyName) {
+                        $geoAdminUrl = $rawGeoInstance.$propertyName
+                        break
+                    }
+                }
+
+                $geoName = $null
+                foreach ($propertyName in @('DataLocation', 'GeoLocation', 'Geo', 'Name', 'PreferredDataLocation')) {
+                    if ($rawGeoInstance.$propertyName) {
+                        $geoName = $rawGeoInstance.$propertyName
+                        break
+                    }
+                }
+
+                if (-not $geoAdminUrl) {
+                    Write-Warning "Unable to determine the admin URL of a Multi-Geo instance from Get-PnPTenantInstance output. Skipping this geo: $geoName"
+                    continue
+                }
+
+                $geoInstance = [PSCustomObject]@{
+                    GeoName   = if ($geoName) { "$geoName" } else { $geoAdminUrl }
+                    AdminUrl  = $geoAdminUrl
+                    IsDefault = [bool]$rawGeoInstance.IsDefaultDataLocation
+                }
+                $geoInstances.Add($geoInstance)
+            }
+
+            if ($geoInstances.Count -gt 0 -and $ExcludeGeo -and @($ExcludeGeo).Count -gt 0) {
+                $excludedInstances = @($geoInstances | Where-Object { $_.GeoName -in $ExcludeGeo })
+                if ($excludedInstances.Count -gt 0) {
+                    Write-Host -ForegroundColor Yellow "Excluding geo location(s) from enumeration: $(($excludedInstances.GeoName) -join ', ')"
+                }
+
+                $unmatchedExclusions = @($ExcludeGeo | Where-Object { $_ -notin $geoInstances.GeoName })
+                if ($unmatchedExclusions.Count -gt 0) {
+                    Write-Warning "ExcludeGeo value(s) not found among detected geo locations, ignored: $($unmatchedExclusions -join ', ')"
+                }
+
+                [System.Collections.Generic.List[PSCustomObject]]$geoInstances = @($geoInstances | Where-Object { $_.GeoName -notin $ExcludeGeo })
+                if ($geoInstances.Count -eq 0) {
+                    Write-Warning 'All Multi-Geo locations were excluded by ExcludeGeo: nothing to enumerate.'
+                    return
+                }
+            }
+        }
+
+        if ($geoInstances.Count -eq 0) {
+            $geoInstances.Add([PSCustomObject]@{ GeoName = 'Default'; AdminUrl = $adminCenter.AdminUrl; IsDefault = $true })
+        }
+        elseif ($geoInstances.Count -gt 1) {
+            Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Multi-Geo tenant detected: $($geoInstances.Count) geo location(s). Enumerating the sites of each geo..."
+        }
+
         Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Retrieving the SharePoint Online sites (can take several minutes on a large tenant)..."
 
-        try {
-            $tenantSites = @(Get-PnPTenantSite -IncludeOneDriveSites:$IncludeOneDriveSites.IsPresent -Connection $adminConnection -ErrorAction Stop)
-        }
-        catch {
-            Write-Warning "Unable to list the sites of the tenant: $_"
-            return
-        }
+        foreach ($geoInstance in $geoInstances) {
+            try {
+                # The default geo is the one $adminConnection points to: no second connection to it
+                $geoConnection = if ($geoInstance.IsDefault) {
+                    $adminConnection
+                }
+                else {
+                    Connect-PnPOnline -Url $geoInstance.AdminUrl @pnpAuthParams -ReturnConnection -ErrorAction Stop
+                }
 
-        # Redirect sites (left behind by a site URL change) hold no grant of their own
-        $siteUrls = @($tenantSites | Where-Object { $_.Template -ne 'RedirectSite#0' } | ForEach-Object { $_.Url })
+                $geoSites = @(Get-PnPTenantSite -IncludeOneDriveSites:$IncludeOneDriveSites.IsPresent -Connection $geoConnection -ErrorAction Stop)
+            }
+            catch {
+                Write-Warning "Unable to list the sites of geo '$($geoInstance.GeoName)' ($($geoInstance.AdminUrl)): $_"
+                continue
+            }
+
+            # Redirect sites (left behind by a site URL change) hold no grant of their own
+            $geoSiteUrls = @($geoSites | Where-Object { $_.Template -ne 'RedirectSite#0' } | ForEach-Object { $_.Url })
+            foreach ($url in $geoSiteUrls) {
+                $siteTargets.Add([PSCustomObject]@{ Url = $url; Geo = $geoInstance.GeoName; Connection = $geoConnection })
+            }
+
+            if ($geoInstances.Count -gt 1) {
+                Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Geo '$($geoInstance.GeoName)': $($geoSiteUrls.Count) site(s)."
+            }
+        }
     }
 
-    $siteCount = $siteUrls.Count
+    $siteCount = $siteTargets.Count
     Write-Host -ForegroundColor Cyan "[$(Get-Date -Format 'HH:mm:ss')] Reading the Sites.Selected grants of $siteCount site(s)..."
 
     [System.Collections.Generic.List[PSCustomObject]]$sitesSelectedArray = @()
     $failedSiteCount = 0
     $siteIndex = 0
 
-    foreach ($url in $siteUrls) {
+    foreach ($siteTarget in $siteTargets) {
+        $url = $siteTarget.Url
         $siteIndex++
         $progressParams = @{
             Activity        = 'Reading Sites.Selected grants'
@@ -239,7 +363,7 @@ function Get-SPOSitesSelectedReport {
 
         $listParams = @{
             Site        = $url
-            Connection  = $adminConnection
+            Connection  = $siteTarget.Connection
             ErrorAction = 'Stop'
         }
         if ($ApplicationId) {
@@ -258,7 +382,7 @@ function Get-SPOSitesSelectedReport {
                 $detailParams = @{
                     Site         = $url
                     PermissionId = $permission.Id
-                    Connection   = $adminConnection
+                    Connection   = $siteTarget.Connection
                     ErrorAction  = 'Stop'
                 }
                 $permissionDetail = & $permissionCmdlet @detailParams | Select-Object -First 1
@@ -281,6 +405,7 @@ function Get-SPOSitesSelectedReport {
 
                     $object = [PSCustomObject][ordered]@{
                         SiteUrl         = $url
+                        Geo             = $siteTarget.Geo
                         ApplicationName = $app.DisplayName
                         ApplicationId   = $app.Id
                         Roles           = $roles
