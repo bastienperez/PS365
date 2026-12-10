@@ -12,7 +12,7 @@
 RootModule = 'PS365.psm1'
 
 # Version number of this module.
-ModuleVersion = '0.7.17'
+ModuleVersion = '0.7.18'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
