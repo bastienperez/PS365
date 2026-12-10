@@ -130,11 +130,21 @@ HelpMessage: ''
 Adds the properties that explain why a message landed in the Junk Email folder, without Microsoft Graph:
 - DeliveryFolder: the DefaultFolderType of the RecipientStatus value (e.g.
 JunkEmail, Inbox), searched in every trace detail event of the message.
-- JunkReason: most likely reason of a Junk Email delivery (blocked sender, EOP spam verdict, TrustedListsOnly or mailbox junk filter), best effort.
+- JunkReason: filtering reason, first matching rule wins:
+  SFV=BLK or SenderIsBlocked=True => 'Sender blocked by the recipient (BlockedSendersAndDomains)';
+  SFV=SKS or SKA => 'Sender allowed (transport rule or allow list)';
+  SFV=SKN or SKI => 'Filtering skipped (transport rule or internal)';
+  SFV=SPM => 'Bulk' when the trace carries CAT:BULK, otherwise 'Spam';
+  DeliveryFolder=JunkEmail, SFV=NSPM, TrustedListsOnly=True and SenderIsSafe=False => 'Trusted lists only (TrustedListsOnly)';
+  DeliveryFolder=Inbox => empty;
+  otherwise, when DeliveryFolder is JunkEmail or QuarantinedEmailSecured => 'Undetermined (SFV=&lt;value&gt;, SCL=&lt;value&gt;)'.
 - SFV, SCL, SenderCountry: EOP spam filter verdict, spam confidence level and sender country, read from the trace detail events.
 - RecipientStatus: the raw RecipientStatus value.
 - JunkEnabled, TrustedListsOnly, ContactsTrusted: from Get-MailboxJunkEmailConfiguration on the recipient mailbox.
-- SenderIsSafe / SenderIsBlocked: the sender address or its domain is in the TrustedSendersAndDomains / BlockedSendersAndDomains list of the recipient.
+- Status: moved next to DeliveryFolder.
+- MatchedSafeEntry / MatchedBlockedEntry: the TrustedSendersAndDomains / BlockedSendersAndDomains value(s) that matched the sender (exact address, domain, or parent domain of a subdomain: contoso.com matches mail.contoso.com), comma separated; empty when none.
+- SenderIsSafe / SenderIsBlocked: True when MatchedSafeEntry / MatchedBlockedEntry is set.
+When a quarantined message comes from a sender blocked by the recipient, a verbose message reminds that Get-QuarantineMessage only lists it with -IncludeMessagesFromBlockedSenderAddress.
 - SenderIsInternal: the sender domain is an accepted domain of the tenant.
 Get-MailboxJunkEmailConfiguration is called once per recipient.
 When the recipient is not a mailbox of the tenant (external address, group, missing mailbox), the junk properties stay empty and a verbose message is written.

@@ -29,11 +29,21 @@
     .PARAMETER IncludeJunkEmailConfiguration
     Adds the properties that explain why a message landed in the Junk Email folder, without Microsoft Graph:
     - DeliveryFolder: the DefaultFolderType of the RecipientStatus value (e.g. JunkEmail, Inbox), searched in every trace detail event of the message.
-    - JunkReason: most likely reason of a Junk Email delivery (blocked sender, EOP spam verdict, TrustedListsOnly or mailbox junk filter), best effort.
+    - JunkReason: filtering reason, first matching rule wins:
+      SFV=BLK or SenderIsBlocked=True => 'Sender blocked by the recipient (BlockedSendersAndDomains)';
+      SFV=SKS or SKA => 'Sender allowed (transport rule or allow list)';
+      SFV=SKN or SKI => 'Filtering skipped (transport rule or internal)';
+      SFV=SPM => 'Bulk' when the trace carries CAT:BULK, otherwise 'Spam';
+      DeliveryFolder=JunkEmail, SFV=NSPM, TrustedListsOnly=True and SenderIsSafe=False => 'Trusted lists only (TrustedListsOnly)';
+      DeliveryFolder=Inbox => empty;
+      otherwise, when DeliveryFolder is JunkEmail or QuarantinedEmailSecured => 'Undetermined (SFV=<value>, SCL=<value>)'.
     - SFV, SCL, SenderCountry: EOP spam filter verdict, spam confidence level and sender country, read from the trace detail events.
     - RecipientStatus: the raw RecipientStatus value.
     - JunkEnabled, TrustedListsOnly, ContactsTrusted: from Get-MailboxJunkEmailConfiguration on the recipient mailbox.
-    - SenderIsSafe / SenderIsBlocked: the sender address or its domain is in the TrustedSendersAndDomains / BlockedSendersAndDomains list of the recipient.
+    - Status: moved next to DeliveryFolder.
+    - MatchedSafeEntry / MatchedBlockedEntry: the TrustedSendersAndDomains / BlockedSendersAndDomains value(s) that matched the sender (exact address, domain, or parent domain of a subdomain: contoso.com matches mail.contoso.com), comma separated; empty when none.
+    - SenderIsSafe / SenderIsBlocked: True when MatchedSafeEntry / MatchedBlockedEntry is set.
+    When a quarantined message comes from a sender blocked by the recipient, a verbose message reminds that Get-QuarantineMessage only lists it with -IncludeMessagesFromBlockedSenderAddress.
     - SenderIsInternal: the sender domain is an accepted domain of the tenant.
     Get-MailboxJunkEmailConfiguration is called once per recipient. When the recipient is not a mailbox of the tenant (external address, group, missing mailbox), the junk properties stay empty and a verbose message is written.
 
@@ -163,6 +173,29 @@ function Get-ExMessageTraceInfo {
         return $mepTable
     }
 
+    # Entries of a safe or blocked senders list that match the sender: exact address, domain, or parent domain
+    # of a subdomain (an entry contoso.com matches mail.contoso.com). Comparisons are case-insensitive
+    function Find-SenderListEntry {
+        param(
+            [string[]]$Entries,
+            [string]$Address,
+            [string]$Domain
+        )
+
+        foreach ($entry in $Entries) {
+            $entryValue = ([string]$entry).Trim().TrimStart('@')
+            if ([string]::IsNullOrWhiteSpace($entryValue)) {
+                continue
+            }
+            if ($Address -and $entryValue -eq $Address) {
+                $entry
+            }
+            elseif ($Domain -and $entryValue -notlike '*@*' -and ($Domain -eq $entryValue -or $Domain -like "*.$entryValue")) {
+                $entry
+            }
+        }
+    }
+
     if ($IncludeJunkEmailConfiguration.IsPresent) {
         $acceptedDomains = @((Get-AcceptedDomain).DomainName | ForEach-Object { [string]$_ })
         # One Get-MailboxJunkEmailConfiguration call per recipient; $null is cached too (not a tenant mailbox)
@@ -205,6 +238,7 @@ function Get-ExMessageTraceInfo {
             $spamFilterVerdict = $null
             $spamConfidenceLevel = $null
             $senderCountry = $null
+            $spamCategory = $null
             foreach ($eventDetail in $allTraceDetails) {
                 $eventMeps = ConvertFrom-TraceDetailData -Data $eventDetail.Data
                 if ($null -eq $deliveryFolder -and $eventMeps.ContainsKey('RecipientStatus')) {
@@ -221,6 +255,9 @@ function Get-ExMessageTraceInfo {
                 }
                 if ($null -eq $senderCountry -and $eventMeps.ContainsKey('CTRY')) {
                     $senderCountry = $eventMeps['CTRY']
+                }
+                if ($null -eq $spamCategory -and $eventMeps.ContainsKey('CAT')) {
+                    $spamCategory = $eventMeps['CAT']
                 }
             }
 
@@ -241,7 +278,10 @@ function Get-ExMessageTraceInfo {
             $senderDomain = if ($senderSmtp -like '*@*') { $senderSmtp.Split('@')[-1] } else { $null }
 
             $junkProperties = [ordered]@{
-                DeliveryFolder   = $deliveryFolder
+                DeliveryFolder      = $deliveryFolder
+                Status              = $message.Status
+                MatchedSafeEntry    = $null
+                MatchedBlockedEntry = $null
                 JunkReason       = $null
                 SFV              = $spamFilterVerdict
                 SCL              = $spamConfidenceLevel
@@ -262,29 +302,45 @@ function Get-ExMessageTraceInfo {
                 $junkProperties.JunkEnabled = $junkConfiguration.Enabled
                 $junkProperties.TrustedListsOnly = $junkConfiguration.TrustedListsOnly
                 $junkProperties.ContactsTrusted = $junkConfiguration.ContactsTrusted
-                # -contains is case-insensitive
-                $junkProperties.SenderIsSafe = ($trustedEntries -contains $senderSmtp) -or ($senderDomain -and $trustedEntries -contains $senderDomain)
-                $junkProperties.SenderIsBlocked = ($blockedEntries -contains $senderSmtp) -or ($senderDomain -and $blockedEntries -contains $senderDomain)
+                $matchedSafeEntries = @(Find-SenderListEntry -Entries $trustedEntries -Address $senderSmtp -Domain $senderDomain)
+                $matchedBlockedEntries = @(Find-SenderListEntry -Entries $blockedEntries -Address $senderSmtp -Domain $senderDomain)
+
+                $junkProperties.SenderIsSafe = $matchedSafeEntries.Count -gt 0
+                $junkProperties.SenderIsBlocked = $matchedBlockedEntries.Count -gt 0
+                $junkProperties.MatchedSafeEntry = if ($matchedSafeEntries.Count -gt 0) { $matchedSafeEntries -join ', ' } else { $null }
+                $junkProperties.MatchedBlockedEntry = if ($matchedBlockedEntries.Count -gt 0) { $matchedBlockedEntries -join ', ' } else { $null }
             }
 
-            # Most likely reason of a Junk Email delivery (best effort, from the EOP verdict and the recipient settings)
-            # SFV values: https://learn.microsoft.com/en-us/defender-office-365/message-headers-eop-mdo
-            if ($deliveryFolder -eq 'JunkEmail') {
-                $junkProperties.JunkReason = if ($spamFilterVerdict -eq 'BLK' -or $junkProperties.SenderIsBlocked) {
-                    'Sender in the blocked senders list of the recipient'
-                }
-                elseif ($spamFilterVerdict -in @('SPM', 'BULK') -or $spamConfidenceLevel -ge 5) {
-                    "Spam verdict from EOP (SFV:$spamFilterVerdict, SCL:$spamConfidenceLevel)"
-                }
-                elseif ($junkProperties.TrustedListsOnly -and -not $junkProperties.SenderIsSafe) {
-                    'TrustedListsOnly is enabled and the sender is not in the safe senders list'
-                }
-                elseif ($null -eq $junkConfiguration) {
-                    'Unknown: no junk email configuration for this recipient'
-                }
-                else {
-                    "EOP did not flag it as spam (SFV:$spamFilterVerdict, SCL:$spamConfidenceLevel): moved by the mailbox junk filter (Outlook junk filter level or an inbox rule), check the junk settings of the user"
-                }
+            if ($message.Status -eq 'Quarantined' -and $junkProperties.SenderIsBlocked) {
+                Write-Verbose "$($message.RecipientAddress) - message from $senderSmtp is quarantined and the sender is blocked by the recipient ($($junkProperties.MatchedBlockedEntry)): it only shows in Get-QuarantineMessage with -IncludeMessagesFromBlockedSenderAddress"
+            }
+
+            # JunkReason, first matching rule wins (SFV values:
+            # https://learn.microsoft.com/en-us/defender-office-365/message-headers-eop-mdo)
+            $junkProperties.JunkReason = if ($spamFilterVerdict -eq 'BLK' -or $junkProperties.SenderIsBlocked -eq $true) {
+                'Sender blocked by the recipient (BlockedSendersAndDomains)'
+            }
+            elseif ($spamFilterVerdict -in @('SKS', 'SKA')) {
+                'Sender allowed (transport rule or allow list)'
+            }
+            elseif ($spamFilterVerdict -in @('SKN', 'SKI')) {
+                'Filtering skipped (transport rule or internal)'
+            }
+            elseif ($spamFilterVerdict -eq 'SPM') {
+                # Bulk when the trace carries CAT:BULK, otherwise spam
+                if ($spamCategory -eq 'BULK') { 'Bulk' } else { 'Spam' }
+            }
+            elseif ($deliveryFolder -eq 'JunkEmail' -and $spamFilterVerdict -eq 'NSPM' -and $junkProperties.TrustedListsOnly -eq $true -and $junkProperties.SenderIsSafe -eq $false) {
+                'Trusted lists only (TrustedListsOnly)'
+            }
+            elseif ($deliveryFolder -eq 'Inbox') {
+                $null
+            }
+            elseif ($deliveryFolder -in @('JunkEmail', 'QuarantinedEmailSecured')) {
+                "Undetermined (SFV=$spamFilterVerdict, SCL=$spamConfidenceLevel)"
+            }
+            else {
+                $null
             }
         }
 
@@ -368,6 +424,8 @@ function Get-ExMessageTraceInfo {
                 }
 
                 if ($IncludeJunkEmailConfiguration.IsPresent) {
+                    # Status moves next to DeliveryFolder and the matched list entries
+                    $properties.Remove('Status')
                     foreach ($junkProperty in $junkProperties.Keys) {
                         $properties[$junkProperty] = $junkProperties[$junkProperty]
                     }
