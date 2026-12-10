@@ -111,6 +111,7 @@ FunctionsToExport = 'Copy-AzAutomationRunbook', 'Get-MgDynamicAdminUnit',
                'Disable-MSSelfServicePurchase', 'Enable-MSSelfServicePurchase', 
                'Get-MgSlaCreditEstimate', 'Get-SPOneDriveMoveStatus', 
                'Get-SPOSharingLinkReport', 'Get-SPOSiteReport', 
+               'Get-SPOSitesSelectedReport', 
                'Get-SPOStorageReport', 'Move-SPOneDriveToPreferredDataLocation', 
                'Search-UnifiedAuditLogCustom'
 

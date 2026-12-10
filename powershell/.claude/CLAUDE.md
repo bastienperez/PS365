@@ -21,14 +21,11 @@ Install-Module PS365
 # Import locally from source
 Import-Module .\PS365.psd1 -Force
 
-# Update the version in the manifest before publishing
-# (Edit ModuleVersion in PS365.psd1 and add new functions to FunctionsToExport)
-
 # Publish to PowerShell Gallery
 Publish-Module -Name PS365 -NuGetApiKey <key>
 ```
 
-There is no build/test runner script. Testing is manual — connect to Exchange Online / Microsoft Graph and run the function under test.
+There is no build/test runner script and no test folder. Do not add Pester tests. Validate a change with a throwaway mock harness outside the repo (fake cmdlets), or manually against a test tenant.
 
 ## Repository Structure
 
@@ -44,21 +41,23 @@ PS365/
 │   ├── Intune/      # Intune / MDM functions
 │   ├── M365Apps/    # Office deployment
 │   ├── Misc/        # Utilities (Find-*, Convert-*, Switch-*)
-│   └── MSCommerce/  # Licensing
+│   ├── MSCommerce/  # Licensing
+│   ├── ServiceHealth/
+│   ├── SharePoint/  # PnP.PowerShell reports (checked inside each function)
+│   └── UnifiedLogs/
 ├── Private/         # Internal helpers + SharePoint client DLLs
-├── Tests/           # Manual regression tests (no Pester framework)
-├── PS365.psd1       # Module manifest — update ModuleVersion and FunctionsToExport here
+├── PS365.psd1       # Module manifest: add new functions to FunctionsToExport (never change ModuleVersion)
 └── PS365.psm1       # Loader: dot-sources all *.ps1 under Public/ and Private/ recursively
 ```
 
 - Functions are organized by service: `/Public/[Service]/[Category]/[Function].ps1`
-- Services: Azure, Entra, Exchange, Intune, M365Apps, Misc, MSCommerce
+- Services: Azure, Entra, Exchange, Intune, M365Apps, Misc, MSCommerce, ServiceHealth, SharePoint, UnifiedLogs
 
 ## Adding a New Function
 
 1. Create a `.ps1` file under the appropriate `Public/<Service>/` subfolder.
 2. Add the function name to `FunctionsToExport` in `PS365.psd1`.
-3. Bump `ModuleVersion` in `PS365.psd1`.
+3. Do NOT change `ModuleVersion` in `PS365.psd1` and do NOT edit the website docs (`.mdx`): the maintainer bumps the version and writes the docs himself.
 4. If the function calls Microsoft Graph, add the mandatory permission check (see "Graph Permission Check Pattern" below).
 
 The loader (`PS365.psm1`) automatically dot-sources every `.ps1` file — no registration needed.
