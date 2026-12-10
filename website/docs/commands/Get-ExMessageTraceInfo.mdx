@@ -4,7 +4,7 @@ document type: cmdlet
 HelpUri: https://ps365.clidsys.com/docs/commands/Get-ExMessageTraceInfo
 Locale: en-US
 Module Name: PS365
-ms.date: 11/06/2026
+ms.date: 12/10/2026
 sidebarTitle: Get-ExMessageTraceInfo
 title: Get-ExMessageTraceInfo
 ---
@@ -22,6 +22,7 @@ Get-ExMessageTraceInfo [[-SenderAddress] <string[]>]
  [[-RecipientAddress] <string[]>] [[-StartDate] <datetime>]
  [[-EndDate] <datetime>] [[-ByConnectorName] <string>]
  [[-ByTransportRuleName] <string>] [-UsingConnector]
+ [-IncludeJunkEmailConfiguration]
 ```
 
 
@@ -47,6 +48,14 @@ Get-ExMessageTraceInfo -RecipientAddress "jane.doe@example.com" -StartDate (Get-
 ```
 
 Retrieves message trace information for messages received by "jane.doe@example.com" within the last 30 days, filtered by the "Confidential" transport rule, using a connector.
+
+### EXAMPLE 3
+
+```powershell
+Get-ExMessageTraceInfo -RecipientAddress "jane.doe@example.com" -StartDate (Get-Date).AddDays(-2) -IncludeJunkEmailConfiguration | Where-Object DeliveryFolder -eq 'JunkEmail'
+```
+
+Lists the messages delivered to the Junk Email folder of "jane.doe@example.com" in the last 2 days, with the junk email settings of the mailbox and whether the sender is in its safe or blocked senders list.
 
 ## PARAMETERS
 
@@ -107,6 +116,37 @@ Aliases: []
 ParameterSets:
 - Name: (All)
   Position: 3
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -IncludeJunkEmailConfiguration
+
+Adds the properties that explain why a message landed in the Junk Email folder, without Microsoft Graph:
+- DeliveryFolder: the DefaultFolderType of the RecipientStatus value (e.g.
+JunkEmail, Inbox), searched in every trace detail event of the message.
+- JunkReason: most likely reason of a Junk Email delivery (blocked sender, EOP spam verdict, TrustedListsOnly or mailbox junk filter), best effort.
+- SFV, SCL, SenderCountry: EOP spam filter verdict, spam confidence level and sender country, read from the trace detail events.
+- RecipientStatus: the raw RecipientStatus value.
+- JunkEnabled, TrustedListsOnly, ContactsTrusted: from Get-MailboxJunkEmailConfiguration on the recipient mailbox.
+- SenderIsSafe / SenderIsBlocked: the sender address or its domain is in the TrustedSendersAndDomains / BlockedSendersAndDomains list of the recipient.
+- SenderIsInternal: the sender domain is an accepted domain of the tenant.
+Get-MailboxJunkEmailConfiguration is called once per recipient.
+When the recipient is not a mailbox of the tenant (external address, group, missing mailbox), the junk properties stay empty and a verbose message is written.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: False
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
   IsRequired: false
   ValueFromPipeline: false
   ValueFromPipelineByPropertyName: false

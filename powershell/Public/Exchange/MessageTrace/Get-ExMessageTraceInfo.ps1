@@ -26,6 +26,17 @@
     .PARAMETER UsingConnector
     Specifies whether to filter the message trace using a connector. This parameter is a switch parameter.
 
+    .PARAMETER IncludeJunkEmailConfiguration
+    Adds the properties that explain why a message landed in the Junk Email folder, without Microsoft Graph:
+    - DeliveryFolder: the DefaultFolderType of the RecipientStatus value (e.g. JunkEmail, Inbox), searched in every trace detail event of the message.
+    - JunkReason: most likely reason of a Junk Email delivery (blocked sender, EOP spam verdict, TrustedListsOnly or mailbox junk filter), best effort.
+    - SFV, SCL, SenderCountry: EOP spam filter verdict, spam confidence level and sender country, read from the trace detail events.
+    - RecipientStatus: the raw RecipientStatus value.
+    - JunkEnabled, TrustedListsOnly, ContactsTrusted: from Get-MailboxJunkEmailConfiguration on the recipient mailbox.
+    - SenderIsSafe / SenderIsBlocked: the sender address or its domain is in the TrustedSendersAndDomains / BlockedSendersAndDomains list of the recipient.
+    - SenderIsInternal: the sender domain is an accepted domain of the tenant.
+    Get-MailboxJunkEmailConfiguration is called once per recipient. When the recipient is not a mailbox of the tenant (external address, group, missing mailbox), the junk properties stay empty and a verbose message is written.
+
     .EXAMPLE
     Get-ExMessageTraceInfo -SenderAddress "john.doe@example.com" -RecipientAddress "jane.doe@example.com" -StartDate (Get-Date).AddDays(-7) -EndDate (Get-Date) -ByConnectorName "OutboundConnector" -UsingConnector
     
@@ -35,6 +46,11 @@
     Get-ExMessageTraceInfo -RecipientAddress "jane.doe@example.com" -StartDate (Get-Date).AddDays(-30) -EndDate (Get-Date) -ByTransportRuleName "Confidential" -UsingConnector
     
     Retrieves message trace information for messages received by "jane.doe@example.com" within the last 30 days, filtered by the "Confidential" transport rule, using a connector.
+
+    .EXAMPLE
+    Get-ExMessageTraceInfo -RecipientAddress "jane.doe@example.com" -StartDate (Get-Date).AddDays(-2) -IncludeJunkEmailConfiguration | Where-Object DeliveryFolder -eq 'JunkEmail'
+
+    Lists the messages delivered to the Junk Email folder of "jane.doe@example.com" in the last 2 days, with the junk email settings of the mailbox and whether the sender is in its safe or blocked senders list.
 
     .LINK
     https://ps365.clidsys.com/docs/commands/Get-ExMessageTraceInfo
@@ -46,6 +62,7 @@
 #>
 
 function Get-ExMessageTraceInfo {
+    [CmdletBinding()]
     param(
         [Parameter(Mandatory = $false)]
         [String[]] $SenderAddress,
@@ -60,7 +77,9 @@ function Get-ExMessageTraceInfo {
         [Parameter(Mandatory = $false)]
         [String]$ByTransportRuleName,
         [Parameter(Mandatory = $false)]
-        [Switch] $UsingConnector
+        [Switch] $UsingConnector,
+        [Parameter(Mandatory = $false)]
+        [Switch] $IncludeJunkEmailConfiguration
     )
 
     $messagesInfo = [System.Collections.Generic.List[PSObject]]::new()
@@ -120,28 +139,153 @@ function Get-ExMessageTraceInfo {
 
     $ProgressPreference = 'SilentlyContinue'
 
+    # Parses the Data XML of a trace detail event into a hashtable of MEP Name => value
+    function ConvertFrom-TraceDetailData {
+        param([string]$Data)
+
+        $mepTable = @{}
+        if ([string]::IsNullOrWhiteSpace($Data)) {
+            return $mepTable
+        }
+        try {
+            $mepNodes = ([XML]$Data).GetElementsByTagName('MEP')
+        }
+        catch {
+            Write-Verbose "Could not parse trace detail Data as XML: $($_.Exception.Message)"
+            return $mepTable
+        }
+        foreach ($mepNode in $mepNodes) {
+            if ($mepNode.Attributes.Count -ge 2) {
+                # Indexer assignment tolerates duplicate keys
+                $mepTable[$mepNode.Attributes[0].Value.ToString()] = $mepNode.Attributes[1].Value.ToString()
+            }
+        }
+        return $mepTable
+    }
+
+    if ($IncludeJunkEmailConfiguration.IsPresent) {
+        $acceptedDomains = @((Get-AcceptedDomain).DomainName | ForEach-Object { [string]$_ })
+        # One Get-MailboxJunkEmailConfiguration call per recipient; $null is cached too (not a tenant mailbox)
+        $junkConfigurationCache = @{}
+    }
+
     foreach ($message in $messagesList) {
+        # One Get-MessageTraceDetailV2 call per message: the filters below and the delivery folder lookup reuse it
+        $allTraceDetails = @($message | Get-MessageTraceDetailV2)
+
         # Ignore Journaling events if exist
-        
         if ($UsingConnector.IsPresent) {
-            $traceDetail = $message | Get-MessageTraceDetailV2 | Where-Object { $_.Action -eq 'RouteMessageUsingConnector' -and $_.Event -ne 'Journal' }
+            $traceDetail = $allTraceDetails | Where-Object { $_.Action -eq 'RouteMessageUsingConnector' -and $_.Event -ne 'Journal' }
         }
         elseif ($ByTransportRuleName) {
-            $traceDetail = $message | Get-MessageTraceDetailV2 | Where-Object { $_.Detail -like "*$ByTransportRuleName*" }
+            $traceDetail = $allTraceDetails | Where-Object { $_.Detail -like "*$ByTransportRuleName*" }
         }
         elseif ($ByConnectorName) {
             #$traceDetail = $message | Get-MessageTraceDetailV2 -Event RECEIVE | Where-Object { $_.Data -like "*S:InboundConnectorData=Name=$ByConnectorName*" }
-            $traceDetail = $message | Get-MessageTraceDetailV2 | Where-Object { $_.Data -like "*S:Microsoft.Exchange.Hygiene.TenantOutboundConnectorCustomData=Name=$ByConnectorName*" }
+            $traceDetail = $allTraceDetails | Where-Object { $_.Data -like "*S:Microsoft.Exchange.Hygiene.TenantOutboundConnectorCustomData=Name=$ByConnectorName*" }
         }
         else {
             #$traceDetail = $message | Get-MessageTraceDetailV2 -Event RECEIVE | Where-Object { $_.Event -ne 'Journal' }
             # Event: -Event RECEIVE, SEND, FAIL, DELIVER, EXPAND, TRANSFER, DEFER, DROP
             # event list: https://learn.microsoft.com/en-us/exchange/mail-flow/transport-logs/message-tracking?view=exchserver-2019#event-types-in-the-message-tracking-log
-            
+
             # $message is always a single object inside this foreach, so the old
             # "$message.Count -eq 1" test was always true and the Journal filter
             # below never ran. Apply it directly and take the last matching event.
-            $traceDetail = ($message | Get-MessageTraceDetailV2 | Where-Object { $_.Event -ne 'Journal' })[-1]
+            $traceDetail = @($allTraceDetails | Where-Object { $_.Event -ne 'Journal' })[-1]
+        }
+
+        if ($IncludeJunkEmailConfiguration.IsPresent -and $null -ne $traceDetail) {
+            # Delivery folder: the RecipientStatus MEP can be on any event (not only the last one)
+            # e.g. String="DefaultFolderType:JunkEmail-Mailbox Delivery Filter Agent" => JunkEmail
+            # EOP spam verdict: SFV, SCL and CTRY MEPs are carried by the events processed after the spam
+            # filter (e.g. transport rule events), so the first value found in any event is kept
+            $recipientStatus = $null
+            $deliveryFolder = $null
+            $spamFilterVerdict = $null
+            $spamConfidenceLevel = $null
+            $senderCountry = $null
+            foreach ($eventDetail in $allTraceDetails) {
+                $eventMeps = ConvertFrom-TraceDetailData -Data $eventDetail.Data
+                if ($null -eq $deliveryFolder -and $eventMeps.ContainsKey('RecipientStatus')) {
+                    $recipientStatus = $eventMeps['RecipientStatus']
+                    if ($recipientStatus -match 'DefaultFolderType:([^-;\s]+)') {
+                        $deliveryFolder = $Matches[1]
+                    }
+                }
+                if ($null -eq $spamFilterVerdict -and $eventMeps.ContainsKey('SFV')) {
+                    $spamFilterVerdict = $eventMeps['SFV']
+                }
+                if ($null -eq $spamConfidenceLevel -and $eventMeps.ContainsKey('SCL')) {
+                    $spamConfidenceLevel = [int]$eventMeps['SCL']
+                }
+                if ($null -eq $senderCountry -and $eventMeps.ContainsKey('CTRY')) {
+                    $senderCountry = $eventMeps['CTRY']
+                }
+            }
+
+            # Junk email configuration of the recipient mailbox
+            $recipientKey = ([string]$message.RecipientAddress).ToLowerInvariant()
+            if (-not $junkConfigurationCache.ContainsKey($recipientKey)) {
+                try {
+                    $junkConfigurationCache[$recipientKey] = Get-MailboxJunkEmailConfiguration -Identity $recipientKey -ErrorAction Stop
+                }
+                catch {
+                    Write-Verbose "$recipientKey - no junk email configuration (external recipient, group or mailbox not found): $($_.Exception.Message)"
+                    $junkConfigurationCache[$recipientKey] = $null
+                }
+            }
+            $junkConfiguration = $junkConfigurationCache[$recipientKey]
+
+            $senderSmtp = [string]$message.SenderAddress
+            $senderDomain = if ($senderSmtp -like '*@*') { $senderSmtp.Split('@')[-1] } else { $null }
+
+            $junkProperties = [ordered]@{
+                DeliveryFolder   = $deliveryFolder
+                JunkReason       = $null
+                SFV              = $spamFilterVerdict
+                SCL              = $spamConfidenceLevel
+                SenderCountry    = $senderCountry
+                RecipientStatus  = $recipientStatus
+                JunkEnabled      = $null
+                TrustedListsOnly = $null
+                ContactsTrusted  = $null
+                SenderIsSafe     = $null
+                SenderIsBlocked  = $null
+                SenderIsInternal = if ($senderDomain) { $acceptedDomains -contains $senderDomain } else { $null }
+            }
+
+            if ($null -ne $junkConfiguration) {
+                $trustedEntries = @($junkConfiguration.TrustedSendersAndDomains | ForEach-Object { [string]$_ })
+                $blockedEntries = @($junkConfiguration.BlockedSendersAndDomains | ForEach-Object { [string]$_ })
+
+                $junkProperties.JunkEnabled = $junkConfiguration.Enabled
+                $junkProperties.TrustedListsOnly = $junkConfiguration.TrustedListsOnly
+                $junkProperties.ContactsTrusted = $junkConfiguration.ContactsTrusted
+                # -contains is case-insensitive
+                $junkProperties.SenderIsSafe = ($trustedEntries -contains $senderSmtp) -or ($senderDomain -and $trustedEntries -contains $senderDomain)
+                $junkProperties.SenderIsBlocked = ($blockedEntries -contains $senderSmtp) -or ($senderDomain -and $blockedEntries -contains $senderDomain)
+            }
+
+            # Most likely reason of a Junk Email delivery (best effort, from the EOP verdict and the recipient settings)
+            # SFV values: https://learn.microsoft.com/en-us/defender-office-365/message-headers-eop-mdo
+            if ($deliveryFolder -eq 'JunkEmail') {
+                $junkProperties.JunkReason = if ($spamFilterVerdict -eq 'BLK' -or $junkProperties.SenderIsBlocked) {
+                    'Sender in the blocked senders list of the recipient'
+                }
+                elseif ($spamFilterVerdict -in @('SPM', 'BULK') -or $spamConfidenceLevel -ge 5) {
+                    "Spam verdict from EOP (SFV:$spamFilterVerdict, SCL:$spamConfidenceLevel)"
+                }
+                elseif ($junkProperties.TrustedListsOnly -and -not $junkProperties.SenderIsSafe) {
+                    'TrustedListsOnly is enabled and the sender is not in the safe senders list'
+                }
+                elseif ($null -eq $junkConfiguration) {
+                    'Unknown: no junk email configuration for this recipient'
+                }
+                else {
+                    "EOP did not flag it as spam (SFV:$spamFilterVerdict, SCL:$spamConfidenceLevel): moved by the mailbox junk filter (Outlook junk filter level or an inbox rule), check the junk settings of the user"
+                }
+            }
         }
 
         # redirect has no messagetracedetails in event receive
@@ -197,7 +341,7 @@ function Get-ExMessageTraceInfo {
                 $messageSourceName = & $extractFromCustomData 'MessageSourceName'
                 $clientName        = & $extractFromCustomData 'ClientName'
 
-                $object = [PSCustomObject] [ordered]@{
+                $properties = [ordered]@{
                     SenderAddress        = $message.SenderAddress
                     RecipientAddress     = $message.RecipientAddress
                     ReturnPath           = $hashTable['ReturnPath']
@@ -223,6 +367,13 @@ function Get-ExMessageTraceInfo {
                     MessageTraceID       = $detail.MessageTraceId
                 }
 
+                if ($IncludeJunkEmailConfiguration.IsPresent) {
+                    foreach ($junkProperty in $junkProperties.Keys) {
+                        $properties[$junkProperty] = $junkProperties[$junkProperty]
+                    }
+                }
+
+                $object = [PSCustomObject]$properties
                 $messagesInfo.Add($object)
             }
         }
