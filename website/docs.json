@@ -256,6 +256,7 @@
           "docs/commands/Get-SPOneDriveMoveStatus",
           "docs/commands/Get-SPOSharingLinkReport",
           "docs/commands/Get-SPOSiteReport",
+          "docs/commands/Get-SPOSitesSelectedReport",
           "docs/commands/Get-SPOStorageReport",
           "docs/commands/Move-SPOneDriveToPreferredDataLocation"
         ]

@@ -1,0 +1,438 @@
+---
+description: >-
+  Lists, for every SharePoint Online site, the Entra ID applications granted a right through Sites.Selected,
+
+  with their role.
+document type: cmdlet
+HelpUri: https://ps365.clidsys.com/docs/commands/Get-SPOSitesSelectedReport
+Locale: en-US
+Module Name: PS365
+ms.date: 12/10/2026
+sidebarTitle: Get-SPOSitesSelectedReport
+title: Get-SPOSitesSelectedReport
+---
+
+# Get-SPOSitesSelectedReport
+
+## SYNOPSIS
+
+Lists, for every SharePoint Online site, the Entra ID applications granted a right through Sites.Selected,
+with their role.
+
+## SYNTAX
+
+```powershell
+Get-SPOSitesSelectedReport [-ClientId] <string> [-Tenant] <string>
+ [[-CertificateThumbprint] <string>] [[-CertificatePath] <string>]
+ [[-CertificatePassword] <securestring>] [[-CertificateBase64Encoded] <string>]
+ [[-AdminUrl] <string>] [[-ApplicationId] <string>] [[-SiteUrl] <string[]>]
+ [[-ExcludeGeo] <string[]>] [[-ExportPath] <string>] [-IncludeOneDriveSites]
+ [-ExportToExcel]
+```
+
+
+## DESCRIPTION
+
+Get-SPOSitesSelectedReport answers "which applications can reach which site through Sites.Selected, and
+with which role".
+An application holding the Sites.Selected permission (Microsoft Graph or SharePoint)
+has no access by default: each site must grant it a role (read, write, manage or fullcontrol).
+Those
+grants are invisible in the Entra admin center and in the SharePoint admin center, so this function reads
+them site by site.
+
+HOW IT WORKS
+1.
+Connects to the SharePoint admin center with the same app-only connection as Get-SPOSiteReport.
+2.
+Lists the site collections with Get-PnPTenantSite (OneDrive sites only with IncludeOneDriveSites) and skips the
+   redirect sites (template RedirectSite#0), which hold no grant of their own.
+With SiteUrl, only the
+   given sites are read and the tenant-wide listing is skipped.
+3.
+For each site, reads the grants with Get-PnPEntraIDAppSitePermission (Get-PnPAzureADAppSitePermission
+   on older PnP.PowerShell versions).
+The list call leaves Roles empty (Microsoft Graph limit on the list
+   endpoint), so every grant found is read again by its PermissionId to get its role.
+
+MULTI-GEO TENANTS
+As in Get-SPOSiteReport, every geo location of a Multi-Geo tenant is enumerated automatically (detected
+with Get-PnPTenantInstance): one more PnP connection is opened per satellite geo admin center, its sites
+are listed there, and the grants of each site are read on the connection of its own geo.
+The Geo column
+gives the geo code of each row.
+On a single-geo tenant, or when the detection is unavailable, only the
+default geo is read and Geo is 'Default'.
+Use ExcludeGeo to skip one or more geo locations.
+An explicit AdminUrl targets that one geo on purpose: no Multi-Geo detection then.
+SiteUrl does not
+resolve the geo of each URL either (same behaviour as Get-SPOSiteReport): the grants are read on the
+connection of the admin center used and Geo is 'Default', even for a satellite site.
+
+A site that cannot be read (deleted, locked, access denied) is reported with a warning giving its URL and
+the error, and the run continues with the next site.
+
+Sites without any grant produce no row: the output has one row per site and application pair.
+
+PERMISSIONS
+The app-only connection needs an Entra app registration with a certificate and:
+- the SharePoint (Office 365 SharePoint Online) Sites.FullControl.All application permission, for the
+  tenant-level site listing through the admin center;
+- the Microsoft Graph Sites.FullControl.All application permission: the Sites.Selected grants are only
+  readable through the Graph sites/`{id}`/permissions endpoint, which requires it.
+The account or application must have access to the SharePoint admin center.
+
+SITE-LEVEL GRANTS ONLY
+Only the grants made on a whole site are reported.
+The finer grants made through
+Lists.SelectedOperations.Selected, ListItems.SelectedOperations.Selected or Files.SelectedOperations.Selected
+on a list, a folder, a list item or a file are not covered.
+
+## EXAMPLES
+
+### EXAMPLE 1
+
+```powershell
+Get-SPOSitesSelectedReport -ClientId $clientId -Tenant 'contoso.onmicrosoft.com' -CertificateThumbprint $thumb
+```
+
+Lists every Sites.Selected grant of every site of the tenant, with the application and its role.
+
+### EXAMPLE 2
+
+```powershell
+Get-SPOSitesSelectedReport -ClientId $clientId -Tenant 'contoso.onmicrosoft.com' -CertificateThumbprint $thumb -ApplicationId '11111111-2222-3333-4444-555555555555' -ExportToExcel
+```
+
+Lists the sites one application was granted through Sites.Selected, with its role on each, and exports
+them to Excel.
+
+### EXAMPLE 3
+
+```powershell
+$urls = 'https://contoso.sharepoint.com/sites/finance', 'https://contoso.sharepoint.com/sites/hr'
+Get-SPOSitesSelectedReport -ClientId $clientId -Tenant 'contoso.onmicrosoft.com' -CertificateThumbprint $thumb -SiteUrl $urls
+```
+
+Lists the Sites.Selected grants of these two sites only.
+
+### EXAMPLE 4
+
+```powershell
+Get-SPOSitesSelectedReport -ClientId $clientId -Tenant 'contoso.onmicrosoft.com' -CertificateThumbprint $thumb -ExcludeGeo 'CHE', 'TWN' -ExportToExcel
+```
+
+On a Multi-Geo tenant, audits every geo location except Switzerland and Taiwan, and exports the grants
+with their Geo column to Excel.
+
+## PARAMETERS
+
+### -AdminUrl
+
+(Optional) URL of the SharePoint admin center.
+Derived from Tenant when omitted; provide it when Tenant
+is a vanity domain, or to target a specific Multi-Geo location.
+An AdminUrl given as the root site, the OneDrive host (-my) or with a path is turned into the admin center
+URL with a warning.
+A renamed SharePoint domain is detected and the admin center of the real domain used.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 6
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -ApplicationId
+
+(Optional) Application (client) ID of one application: only its grants are reported.
+Passed to the PnP
+cmdlet as AppIdentity, so the application display name is accepted too.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 7
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -CertificateBase64Encoded
+
+Base64-encoded certificate (with its private key) passed directly to Connect-PnPOnline.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 5
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -CertificatePassword
+
+(Optional) SecureString password protecting the .pfx file passed to CertificatePath.
+
+```yaml
+Type: System.Security.SecureString
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 4
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -CertificatePath
+
+Path to a local .pfx certificate file.
+Use CertificatePassword when the file is protected.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 3
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -CertificateThumbprint
+
+Thumbprint of the certificate located in the current user's Windows certificate store.
+Provide exactly one of CertificateThumbprint, CertificatePath or CertificateBase64Encoded.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 2
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -ClientId
+
+(Mandatory) Application (client) ID of the Entra app registration used for the app-only connection.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 0
+  IsRequired: true
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -ExcludeGeo
+
+(Optional) On a Multi-Geo tenant, excludes one or more geo locations from the automatic enumeration (see
+MULTI-GEO TENANTS above), matched by their geo code (for example 'CHE', 'TWN', case-insensitive).
+A value
+that does not match any detected geo is ignored with a warning; excluding every detected geo returns
+nothing with a warning.
+Has no effect when SiteUrl or an explicit AdminUrl already restrict the report to
+a single geo.
+
+```yaml
+Type: System.String[]
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 9
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -ExportPath
+
+(Optional) Output directory for the Excel export.
+Defaults to the user profile directory.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 10
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -ExportToExcel
+
+(Optional) Exports the result to an .xlsx file instead of returning the objects to the pipeline.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: False
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -IncludeOneDriveSites
+
+(Optional) Also audits the personal OneDrive sites.
+They are left out by default, as in the PnP sample:
+a large tenant holds one OneDrive per user, which makes the run much longer.
+Ignored with SiteUrl.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: False
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -SiteUrl
+
+(Optional) One or more site URLs to audit instead of every site of the tenant.
+
+```yaml
+Type: System.String[]
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 8
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -Tenant
+
+(Mandatory) Tenant domain name for the PnP connection, for example contoso.onmicrosoft.com.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 1
+  IsRequired: true
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### CommonParameters
+
+This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable,
+-InformationAction, -InformationVariable, -OutBuffer, -OutVariable, -PipelineVariable,
+-ProgressAction, -Verbose, -WarningAction, and -WarningVariable. For more information, see
+[about_CommonParameters](https://go.microsoft.com/fwlink/?LinkID=113216).
+
+## INPUTS
+
+## OUTPUTS
+
+## NOTES
+
+## RELATED LINKS
+
+- [https://ps365.clidsys.com/docs/commands/Get-SPOSitesSelectedReport](https://ps365.clidsys.com/docs/commands/Get-SPOSitesSelectedReport)
+- [https://pnp.github.io/script-samples/spo-serviceprincipals-sites.selected-permission-sites/README.html](https://pnp.github.io/script-samples/spo-serviceprincipals-sites.selected-permission-sites/README.html)
