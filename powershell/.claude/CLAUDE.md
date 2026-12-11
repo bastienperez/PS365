@@ -2,12 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Goals
-
-- Reduce PR rejections due to CI/validation failures or misbehavior.
-- Minimize shell failures.
-- Help the agent complete tasks quickly with fewer exploratory steps.
-
 ## Module Overview
 
 **PS365** is an alpha-stage PowerShell module for Microsoft 365 administration. It targets Exchange Online, Entra ID (Azure AD), Intune, and related services. It requires PowerShell 7.x and depends on `ImportExcel`, `ExchangeOnlineManagement`, and `Microsoft.Graph.Authentication` (the only Microsoft Graph module: no SDK data cmdlet such as `Get-MgUser` is used).
@@ -64,10 +58,6 @@ The loader (`PS365.psm1`) automatically dot-sources every `.ps1` file — no reg
 
 ## Microsoft 365 Domain Knowledge
 
-- Primary services: Entra ID (Azure AD), Exchange Online, Intune, Microsoft Graph
-- Common cmdlet prefixes: `Get-Mg*` (Graph), `Get-Ex*` (Exchange), `Get-Az*` (Azure)
-- Tenant-wide operations often require administrative privileges and specific scopes
-- Many functions support both individual user operations and bulk/tenant-wide operations
 - Guest users (`#EXT#` pattern) often need special handling or exclusion
 - Password policies have complex inheritance: user-level > domain-level > tenant-level
 - Synchronized users (`OnPremisesSyncEnabled`) have different behavior than cloud-only users
@@ -215,9 +205,9 @@ if (-not $isConnected) {
 }
 ```
 
-## Graph Permission Check Pattern (MANDATORY)
+## Graph Permission Check Pattern
 
-Every function (new or modified) that calls Microsoft Graph (`Get-Mg*`, `New-Mg*`, `Set-Mg*`, `Update-Mg*`, `Remove-Mg*`, `Invoke-MgGraphRequest`) MUST verify the token scopes with the private helper `Test-MgGraphPermission` before its first Graph call. The check is blocking: on failure it writes an actionable warning (with the exact `Connect-MgGraph -Scopes` command) and the function returns. No bypass switch - do NOT add a `-NoPermissionCheck` / `-SkipPermissionCheck` parameter.
+Every function (new or modified) that calls Microsoft Graph (`Invoke-MgGraphRequest`, `Invoke-MgGraphPagedRequest`, `Invoke-MgGraphBatchRequest`) verifies the token scopes with the private helper `Test-MgGraphPermission` before its first Graph call. The check is blocking: on failure it writes an actionable warning (with the exact `Connect-MgGraph -Scopes` command) and the function returns. There is no bypass switch: do not add a `-NoPermissionCheck` / `-SkipPermissionCheck` parameter.
 
 ```powershell
 $requiredScopes = @('Group.Read.All')   # scopes actually needed by the Graph calls below
@@ -284,14 +274,6 @@ Use hashtables for lookups when processing large datasets:
 $lookupTable = @{}
 $items | ForEach-Object { $lookupTable.Add($_.Id, $_.Property) }
 ```
-
-## Conditional Logic Patterns
-
-- Check connection status before performing operations
-- Validate input parameters early in function execution
-- Use consistent property checking: `if ($null -eq $property)`
-- Handle optional features with feature flags (e.g. `IncludeExchangeDetails`, `IncludeSignInStats`)
-- Support both single item and bulk operations in the same function
 
 ## Key Dependencies
 
