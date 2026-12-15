@@ -4,7 +4,7 @@ document type: cmdlet
 HelpUri: https://ps365.clidsys.com/docs/commands/Get-ExMailboxForwarding
 Locale: en-US
 Module Name: PS365
-ms.date: 12/03/2026
+ms.date: 12/15/2026
 sidebarTitle: Get-ExMailboxForwarding
 title: Get-ExMailboxForwarding
 ---
@@ -166,7 +166,11 @@ HelpMessage: ''
 
 ### -Identity
 
-_Not documented._
+Mailboxes to check.
+With -Identity, only these mailboxes are read and the internal recipients (forward targets,
+outbound spam policy senders) are resolved on demand and kept in a hashtable, instead of loading every recipient
+of the tenant.
+This is much faster on a large tenant.
 
 ```yaml
 Type: System.String[]
@@ -264,6 +268,9 @@ Who can configure forwarding:
 
 Whether a forwarding really works to an external address depends on the Remote Domain(s) (AutoForwardEnabled) and on the AutoForwardingMode of the outbound spam policy(ies).
 See ForwardingWorks in the output.
+The outbound spam policy is evaluated for each mailbox (rules by priority, conditions
+From, FromMemberOf and SenderDomainIs (subdomains included) with their exceptions, then the default policy): see OutboundSpamPolicy in the output.
+Nested groups in FromMemberOf are not expanded.
 
 
 ## RELATED LINKS
