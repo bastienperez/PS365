@@ -12,7 +12,7 @@
 	Returns all mailboxes with forwarding configuration.
 
 	.EXAMPLE
-	Get-ExMailboxForwarding -Mailboxes "user1@example.com","user2@example.com"
+	Get-ExMailboxForwarding -Identity "user1@example.com","user2@example.com"
 
 	Returns forwarding configuration for specified mailboxes.
 
@@ -97,7 +97,6 @@ function Get-ExMailboxForwarding {
     end {
         # Do not assign an empty array back to the validated parameter when no identity was supplied.
         $requestedIdentities = $pipelineIdentities.ToArray()
-        $Mailboxes = @()
         function ConvertFrom-Recipient {
             param (
                 [Parameter(Mandatory = $true)]
