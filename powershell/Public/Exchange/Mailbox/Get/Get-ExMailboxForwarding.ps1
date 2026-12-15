@@ -35,6 +35,11 @@
 
 	Reads the inbox rules of 5 mailboxes at a time.
 
+	.PARAMETER Identity
+	Mailboxes to check. With -Identity, only these mailboxes are read and the internal recipients (forward targets,
+	outbound spam policy senders) are resolved on demand and kept in a hashtable, instead of loading every recipient
+	of the tenant. This is much faster on a large tenant.
+
 	.PARAMETER ExportToExcel
 	If specified, exports the results to an Excel file in the user's profile directory.
 
@@ -59,7 +64,9 @@
 	- Inbox rules (forward or redirect) can be created by the user in Outlook or OWA.
 
 	Whether a forwarding really works to an external address depends on the Remote Domain(s) (AutoForwardEnabled) and on the AutoForwardingMode of the outbound spam policy(ies).
-	See ForwardingWorks in the output.
+	See ForwardingWorks in the output. The outbound spam policy is evaluated for each mailbox (rules by priority, conditions
+	From, FromMemberOf and SenderDomainIs (subdomains included) with their exceptions, then the default policy): see OutboundSpamPolicy in the output.
+	Nested groups in FromMemberOf are not expanded.
 #>
 
 function Get-ExMailboxForwarding {
@@ -114,7 +121,8 @@ function Get-ExMailboxForwarding {
             elseif ($Recipient -like '*`[EX:*') {
                 # remove the last character (])
                 $temp = ($Recipient -split 'EX:')[1].TrimEnd(']')
-                $recipientConverted = $hashRecipients[$temp]
+                $recipientConverted = Get-RecipientSmtpAddress -Identity $temp
+                if (-not $recipientConverted) { $recipientConverted = 'unresolved' }
             }
             else {
                 $recipientConverted = 'unknown format'
@@ -122,6 +130,97 @@ function Get-ExMailboxForwarding {
 
             return $recipientConverted
         }
+        # Recipient lookups: key (Name or LegacyExchangeDN) -> PrimarySmtpAddress.
+        # Filled at once when every recipient is loaded, otherwise on demand (one Get-Recipient per distinct key).
+        $hashRecipients = @{}
+        $useOnDemandLookup = (-not $ExchangeOnPremise) -and ($requestedIdentities.Count -gt 0)
+
+        function Get-RecipientSmtpAddress {
+            param (
+                [Parameter(Mandatory = $true)]
+                [AllowEmptyString()]
+                [string]$Identity
+            )
+
+            if ([string]::IsNullOrWhiteSpace($Identity)) { return $null }
+            if (-not $hashRecipients.ContainsKey($Identity)) {
+                $resolvedRecipient = Get-Recipient -Identity $Identity -ErrorAction SilentlyContinue | Select-Object -First 1
+                $hashRecipients[$Identity] = if ($resolvedRecipient) { [string]$resolvedRecipient.PrimarySmtpAddress } else { $null }
+            }
+            return $hashRecipients[$Identity]
+        }
+
+        # Set of the SMTP addresses of a list of recipients (From / ExceptIfFrom of an outbound spam rule)
+        function ConvertTo-SmtpAddressSet {
+            param ([object[]]$Identities)
+
+            $addressSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($recipientIdentity in $Identities) {
+                $smtpAddress = Get-RecipientSmtpAddress -Identity ([string]$recipientIdentity)
+                if ($smtpAddress) { [void]$addressSet.Add($smtpAddress) }
+            }
+            return , $addressSet
+        }
+
+        # Set of the SMTP addresses of the direct members of a list of groups (FromMemberOf / ExceptIfFromMemberOf)
+        function Get-GroupMemberSmtpSet {
+            param ([object[]]$Groups)
+
+            $memberSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($group in $Groups) {
+                $members = @(Get-DistributionGroupMember -Identity ([string]$group) -ResultSize Unlimited -ErrorAction SilentlyContinue)
+                if ($members.Count -eq 0) {
+                    $members = @(Get-UnifiedGroupLinks -Identity ([string]$group) -LinkType Members -ResultSize Unlimited -ErrorAction SilentlyContinue)
+                }
+                if ($members.Count -eq 0) {
+                    Write-Warning "Outbound spam rule group '$group': no member found (or group not found)"
+                }
+                foreach ($member in $members) {
+                    if ($member.PrimarySmtpAddress) { [void]$memberSet.Add([string]$member.PrimarySmtpAddress) }
+                }
+            }
+            return , $memberSet
+        }
+
+        # True when a domain is one of the domains of a list or a subdomain of one of them
+        function Test-DomainInList {
+            param (
+                [string]$Domain,
+                [string[]]$DomainList
+            )
+
+            foreach ($listDomain in $DomainList) {
+                if ($Domain -eq $listDomain -or $Domain -like "*.$listDomain") { return $true }
+            }
+            return $false
+        }
+
+        # Outbound spam policy that applies to a mailbox: enabled custom rules by priority, then the default policy
+        function Get-MailboxOutboundSpamPolicy {
+            param ([string]$PrimarySmtpAddress)
+
+            $senderDomain = ($PrimarySmtpAddress -split '@')[-1]
+            foreach ($policyRule in $outboundPolicyRules) {
+                $isMatch = $true
+                if ($policyRule.HasFrom -and -not $policyRule.From.Contains($PrimarySmtpAddress)) { $isMatch = $false }
+                if ($policyRule.HasFromMemberOf -and -not $policyRule.FromMemberOf.Contains($PrimarySmtpAddress)) { $isMatch = $false }
+                # a domain condition or exception also covers its subdomains (Microsoft Defender documentation)
+                if ($policyRule.SenderDomainIs.Count -gt 0 -and -not (Test-DomainInList -Domain $senderDomain -DomainList $policyRule.SenderDomainIs)) { $isMatch = $false }
+                if ($policyRule.ExceptIfFrom.Contains($PrimarySmtpAddress)) { $isMatch = $false }
+                if ($policyRule.ExceptIfFromMemberOf.Contains($PrimarySmtpAddress)) { $isMatch = $false }
+                if (Test-DomainInList -Domain $senderDomain -DomainList $policyRule.ExceptIfSenderDomainIs) { $isMatch = $false }
+
+                if ($isMatch) {
+                    return [PSCustomObject]@{ Name = $policyRule.PolicyName; AutoForwardingMode = $policyRule.AutoForwardingMode }
+                }
+            }
+
+            if ($defaultOutboundPolicy) {
+                return [PSCustomObject]@{ Name = $defaultOutboundPolicy.Name; AutoForwardingMode = $defaultOutboundPolicy.AutoForwardingMode }
+            }
+            return [PSCustomObject]@{ Name = '-'; AutoForwardingMode = $null }
+        }
+
         $mailboxesList = [System.Collections.Generic.List[PSCustomObject]]::new()
         $forwardList = [System.Collections.Generic.List[PSCustomObject]]::new()
         $forwardListMailboxSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -164,6 +263,8 @@ function Get-ExMailboxForwarding {
                 Select-Object -First 1
             return $matchedRemoteDomain
         }
+        $outboundPolicyRules = [System.Collections.Generic.List[PSCustomObject]]::new()
+        $defaultOutboundPolicy = $null
         if (-not $ExchangeOnPremise) {
             $outboundSpamPolicies = [array](Get-HostedOutboundSpamFilterPolicy)
 
@@ -191,9 +292,7 @@ function Get-ExMailboxForwarding {
 
                 Write-Host "- $prefix`OutboundSpamPolicy '$($outboundSpamPolicy.Name)' - AutoForwardingMode: $($outboundSpamPolicy.AutoForwardingMode)" -ForegroundColor $color
 
-                $autoForwardMode = $outboundSpamPolicy.AutoForwardingMode
-
-                if ($autoForwardMode -eq 'Automatic' -and $state -eq 'Enabled') {
+                if ($outboundSpamPolicy.AutoForwardingMode -eq 'Automatic' -and $state -eq 'Enabled') {
                     Write-Host "Careful, the value 'Automatic is now the same as AutoForwardEnable=Off, means autoForward is disabled even if the Remote domain(s) are configured with AutoForwardEnable = `$true
 		Sources:
 		https://office365itpros.com/2020/11/12/microsoft-clamps-down-mail-forwarding-exchange-online/
@@ -204,46 +303,86 @@ function Get-ExMailboxForwarding {
 		RoadMap ID: MC221113" -ForeGround Yellow
                 }
             }
-        }
-        $hashRecipients = @{}
-        Write-Host -ForegroundColor Cyan 'Get all Exchange recipients'
-        if (-not $ExchangeOnPremise) {
-            $recipients = Get-EXORecipient -ResultSize Unlimited
-        }
-        else {
-            $recipients = Get-Recipient -ResultSize Unlimited
-        }
-        $recipients | ForEach-Object {
-            $hashRecipients.Add($_.Name, $_.PrimarySmtpAddress)
+
+            $defaultOutboundPolicy = $outboundSpamPolicies | Where-Object { $_.IsDefault } | Select-Object -First 1
+            foreach ($outboundSpamRule in ($outboundSpamRules | Where-Object { $_.State -eq 'Enabled' } | Sort-Object -Property Priority)) {
+                $rulePolicy = $outboundSpamPolicies | Where-Object { $_.Name -eq $outboundSpamRule.HostedOutboundSpamFilterPolicy } | Select-Object -First 1
+                if (-not $rulePolicy) { continue }
+
+                $outboundPolicyRules.Add([PSCustomObject]@{
+                        PolicyName             = $rulePolicy.Name
+                        AutoForwardingMode     = $rulePolicy.AutoForwardingMode
+                        # a condition that is set but cannot be resolved must not match every sender
+                        HasFrom                = [bool]$outboundSpamRule.From
+                        From                   = ConvertTo-SmtpAddressSet -Identities $outboundSpamRule.From
+                        HasFromMemberOf        = [bool]$outboundSpamRule.FromMemberOf
+                        FromMemberOf           = Get-GroupMemberSmtpSet -Groups $outboundSpamRule.FromMemberOf
+                        SenderDomainIs         = @($outboundSpamRule.SenderDomainIs | ForEach-Object { [string]$_ })
+                        ExceptIfFrom           = ConvertTo-SmtpAddressSet -Identities $outboundSpamRule.ExceptIfFrom
+                        ExceptIfFromMemberOf   = Get-GroupMemberSmtpSet -Groups $outboundSpamRule.ExceptIfFromMemberOf
+                        ExceptIfSenderDomainIs = @($outboundSpamRule.ExceptIfSenderDomainIs | ForEach-Object { [string]$_ })
+                    })
+            }
         }
         $properties = @('Identity', 'Name', 'DistinguishedName', 'PrimarySmtpAddress', 'ForwardingAddress', 'ForwardingSmtpAddress', 'DeliverToMailboxAndForward', 'LegacyExchangeDN', 'UserPrincipalName', 'DisplayName')
-        if (-not $ExchangeOnPremise) {
+        if ($useOnDemandLookup) {
+            # Only the requested mailboxes: the other recipients are resolved on demand (Get-RecipientSmtpAddress)
+            Write-Host -ForegroundColor Cyan "Get $($requestedIdentities.Count) mailbox(es), internal recipients resolved on demand"
+            foreach ($requestedIdentity in $requestedIdentities) {
+                $mailbox = Get-EXOMailbox -Identity $requestedIdentity -Properties $properties -ErrorAction SilentlyContinue | Select-Object $properties
+                if ($mailbox) {
+                    $mailboxesList.Add($mailbox)
+                    $hashRecipients[[string]$mailbox.LegacyExchangeDN] = [string]$mailbox.PrimarySmtpAddress
+                    $hashRecipients[[string]$mailbox.Name] = [string]$mailbox.PrimarySmtpAddress
+                }
+                else {
+                    Write-Warning "$requestedIdentity mailbox not found."
+                }
+            }
+        }
+        else {
+            Write-Host -ForegroundColor Cyan 'Get all Exchange recipients'
+            if (-not $ExchangeOnPremise) {
+                $recipients = Get-EXORecipient -ResultSize Unlimited
+            }
+            else {
+                $recipients = Get-Recipient -ResultSize Unlimited
+            }
+            foreach ($recipient in $recipients) {
+                $hashRecipients[[string]$recipient.Name] = $recipient.PrimarySmtpAddress
+            }
+        }
+
+        if ($useOnDemandLookup) {
+            # nothing more to load
+        }
+        elseif (-not $ExchangeOnPremise) {
 
             # Get-EOMailbox doesn't contain all the properties we need by default, so we need to specify them
             Get-EXOMailbox -ResultSize Unlimited -Properties $properties | Select-Object $properties | ForEach-Object {
                 $mailboxesList.Add($_)
-                $hashRecipients.Add($_.LegacyExchangeDN, $_.PrimarySmtpAddress)
+                $hashRecipients[[string]$_.LegacyExchangeDN] = $_.PrimarySmtpAddress
             }
 
             Get-DistributionGroup -ResultSize Unlimited | ForEach-Object {
-                $hashRecipients.Add($_.LegacyExchangeDN, $_.PrimarySmtpAddress)
+                $hashRecipients[[string]$_.LegacyExchangeDN] = $_.PrimarySmtpAddress
             }
 
             Get-UnifiedGroup -ResultSize Unlimited | ForEach-Object {
-                $hashRecipients.Add($_.LegacyExchangeDN, $_.PrimarySmtpAddress)
+                $hashRecipients[[string]$_.LegacyExchangeDN] = $_.PrimarySmtpAddress
             }
         }
         else {
             Get-Mailbox -ResultSize Unlimited | Select-Object $properties | ForEach-Object {
                 $mailboxesList.Add($_)
-                $hashRecipients.Add($_.LegacyExchangeDN, $_.PrimarySmtpAddress)
+                $hashRecipients[[string]$_.LegacyExchangeDN] = $_.PrimarySmtpAddress
             }
 
             Get-DistributionGroup -ResultSize Unlimited | ForEach-Object {
-                $hashRecipients.Add($_.LegacyExchangeDN, $_.PrimarySmtpAddress)
+                $hashRecipients[[string]$_.LegacyExchangeDN] = $_.PrimarySmtpAddress
             }
         }
-        if ($requestedIdentities.Count -gt 0) {
+        if ($requestedIdentities.Count -gt 0 -and -not $useOnDemandLookup) {
             # Build a hashtable keyed on PrimarySMTPAddress for O(1) lookups instead of O(N*M)
             # linear scans when the caller passes multiple identities against a large mailbox list.
             $mailboxByPrimarySmtp = @{}
@@ -272,6 +411,8 @@ function Get-ExMailboxForwarding {
         if (-not($InboxRulesOnly)) {
             foreach ($mailbox in $mailboxesList) {
                 Write-Host -ForegroundColor cyan "Processing ForwardingAddress|ForwardingSMTPAddress - $($mailbox.Name) - $($mailbox.PrimarySMTPAddress)"
+                $mailboxOutboundPolicy = Get-MailboxOutboundSpamPolicy -PrimarySmtpAddress ([string]$mailbox.PrimarySmtpAddress)
+                $autoForwardMode = $mailboxOutboundPolicy.AutoForwardingMode
                 #$forward = $mailbox | Where-Object { ($null -ne $_.ForwardingSMTPAddress) -or ($null -ne $_.ForwardingAddress) } | Select-Object Name, PrimarySmtpAddress, ForwardingSMTPAddress, ForwardingAddress, @{Name = 'ForwardingAddressConvertSMTP'; Expression = { if ($null -ne $_.ForwardingAddress) { $hashRecipients[$_.ForwardingAddress] } } }, DeliverToMailboxAndForward
 
                 <# --- Forwarding Address part ---
@@ -285,7 +426,7 @@ function Get-ExMailboxForwarding {
                     $forwardingAddress = $mailbox | Where-Object { ($null -ne $_.ForwardingAddress) } | Select-Object Name, PrimarySmtpAddress, ForwardingAddress, @{Name = 'ForwardingAddressConverted'; Expression = { if ($null -ne $_.ForwardingAddress) { $hashRecipients[$_.ForwardingAddress.Name].Address } } }, DeliverToMailboxAndForward
                 }
                 else {
-                    $forwardingAddress = $mailbox | Where-Object { ($null -ne $_.ForwardingAddress) } | Select-Object Name, PrimarySmtpAddress, ForwardingAddress, @{Name = 'ForwardingAddressConverted'; Expression = { if ($null -ne $_.ForwardingAddress) { $hashRecipients[$_.ForwardingAddress] } } }, DeliverToMailboxAndForward
+                    $forwardingAddress = $mailbox | Where-Object { ($null -ne $_.ForwardingAddress) } | Select-Object Name, PrimarySmtpAddress, ForwardingAddress, @{Name = 'ForwardingAddressConverted'; Expression = { if ($null -ne $_.ForwardingAddress) { Get-RecipientSmtpAddress -Identity ([string]$_.ForwardingAddress) } } }, DeliverToMailboxAndForward
                 }
 
                 #$forward = $mailbox | Where-Object { ($null -ne $_.ForwardingSMTPAddress -and -not($internalDomains -contains $_.ForwardingSMTPAddress.split('@')[1])) -or ($null -ne $_.ForwardingAddress -and -not($internalDomains -contains $hashRecipients[$_.ForwardingSMTPAddress].split('@')[1]) ) } | Select-Object Name, PrimarySmtpAddress, ForwardingSMTPAddress, ForwardingAddress, @{Name = 'ForwardingAddressConvertSMTP'; Expression = { if ($null -ne $_.ForwardingAddress) { $hashRecipients[$_.ForwardingAddress] } } }, DeliverToMailboxAndForward
@@ -293,9 +434,12 @@ function Get-ExMailboxForwarding {
                 if ($null -ne $forwardingAddress) {
                     Write-Host -ForegroundColor yellow "$($mailbox.Name) - $($mailbox.PrimarySMTPAddress) - 1 forwardingAddress parameter found"
 
-                    $recipientDomain = $forwardingAddress.ForwardingAddressConverted.Split('@')[1]
+                    $recipientDomain = ([string]$forwardingAddress.ForwardingAddressConverted -split '@')[-1]
 
-                    if ($internalDomains -contains $recipientDomain) {
+                    if (-not $forwardingAddress.ForwardingAddressConverted) {
+                        $forwardingWorks = 'Unknown (forwarding target not found in the recipients)'
+                    }
+                    elseif ($internalDomains -contains $recipientDomain) {
                         $forwardingWorks = "True ($recipientDomain = internalDomain)"
                     }
                     elseif ($autoForwardMode -eq 'Automatic' -or $autoForwardMode -eq 'Off') {
@@ -318,6 +462,7 @@ function Get-ExMailboxForwarding {
                         ForwardingAddress                      = $forwardingAddress.ForwardingAddress
                         ForwardingSMTPAddress                  = '-'
                         ForwardingWorks                        = $forwardingWorks
+                        OutboundSpamPolicy                     = "$($mailboxOutboundPolicy.Name) (AutoForwardingMode: $($mailboxOutboundPolicy.AutoForwardingMode))"
                         DeliverToMailboxAndForward             = $forwardingAddress.DeliverToMailboxAndForward
                         InboxRulePriority                      = '-'
                         InboxRuleEnabled                       = '-'
@@ -404,6 +549,7 @@ function Get-ExMailboxForwarding {
                         ForwardingAddress                      = '-'
                         ForwardingSMTPAddress                  = $forwardingSMTPAddress.ForwardingSMTPAddress
                         ForwardingWorks                        = $forwardingWorks
+                        OutboundSpamPolicy                     = "$($mailboxOutboundPolicy.Name) (AutoForwardingMode: $($mailboxOutboundPolicy.AutoForwardingMode))"
                         DeliverToMailboxAndForward             = $forwardingSMTPAddress.DeliverToMailboxAndForward
                         InboxRulePriority                      = '-'
                         InboxRuleEnabled                       = '-'
@@ -474,9 +620,10 @@ function Get-ExMailboxForwarding {
                     Write-Host -ForegroundColor yellow "$($mailbox.Name) - $($mailbox.PrimarySMTPAddress) - $(($inboxForwardRules ).count) forward rule(s) found"
                 }
 
+                $mailboxOutboundPolicy = Get-MailboxOutboundSpamPolicy -PrimarySmtpAddress ([string]$mailbox.PrimarySmtpAddress)
                 foreach ($inboxForwardRule in $inboxForwardRules) {
-                    # O(1) HashSet lookup instead of an O(N) scan over $forwardList.PrimarySMTPAddress
-                    if ($forwardListMailboxSet.Contains([string]$mailbox.PrimarySmtpAddress)) {
+                    # Read the mailbox itself: with -InboxRulesOnly the forwarding list is not filled
+                    if (($null -ne $mailbox.ForwardingAddress) -or ($null -ne $mailbox.ForwardingSmtpAddress)) {
                         $precedence = 'ForwardingAddress | ForwardingSMTPAddress is already set for this mailbox. They have a higher priority than inbox rules. This inbox rule will be ignored unless DeliverToMailboxAndForward is set to $true'
                     }
                     else {
@@ -515,6 +662,7 @@ function Get-ExMailboxForwarding {
                             ForwardingAddress                      = '-'
                             ForwardingSMTPAddress                  = '-'
                             ForwardingWorks                        = 'Not evaluated yet (check precedence and InboxRuleEnabled and forward address)'
+                            OutboundSpamPolicy                     = "$($mailboxOutboundPolicy.Name) (AutoForwardingMode: $($mailboxOutboundPolicy.AutoForwardingMode))"
                             DeliverToMailboxAndForward             = '-'
                             InboxRulePriority                      = $inboxForwardRule.Priority
                             InboxRuleEnabled                       = $inboxForwardRule.Enabled
@@ -533,7 +681,7 @@ function Get-ExMailboxForwarding {
 
                     foreach ($forwardAsAttachmentTo in $inboxForwardRule.ForwardAsAttachmentTo) {
                         if ($ExchangeOnPremise) {
-                            $inboxForwardRuleDescription = $inboxForwardRule.description.ToString().("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
+                            $inboxForwardRuleDescription = $inboxForwardRule.description.ToString().replace("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
                         }
                         else {
                             $inboxForwardRuleDescription = $inboxForwardRule.description.replace("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
@@ -554,6 +702,7 @@ function Get-ExMailboxForwarding {
                             ForwardingAddress                      = '-'
                             ForwardingSMTPAddress                  = '-'
                             ForwardingWorks                        = 'Not evaluated yet (check precedence and InboxRuleEnabled and forward address)'
+                            OutboundSpamPolicy                     = "$($mailboxOutboundPolicy.Name) (AutoForwardingMode: $($mailboxOutboundPolicy.AutoForwardingMode))"
                             DeliverToMailboxAndForward             = '-'
                             InboxRulePriority                      = $inboxForwardRule.Priority
                             InboxRuleEnabled                       = $inboxForwardRule.Enabled
@@ -596,6 +745,7 @@ function Get-ExMailboxForwarding {
                             ForwardingAddress                      = '-'
                             ForwardingSMTPAddress                  = '-'
                             ForwardingWorks                        = 'Not evaluated yet (check precedence and InboxRuleEnabled and forward address)'
+                            OutboundSpamPolicy                     = "$($mailboxOutboundPolicy.Name) (AutoForwardingMode: $($mailboxOutboundPolicy.AutoForwardingMode))"
                             DeliverToMailboxAndForward             = '-'
                             InboxRulePriority                      = $inboxForwardRule.Priority
                             InboxRuleEnabled                       = $inboxForwardRule.Enabled
@@ -616,27 +766,35 @@ function Get-ExMailboxForwarding {
 
                     foreach ($sendTextMessageNotificationTo in $inboxForwardRule.SendTextMessageNotificationTo) {
 
+                        # the description belongs to the rule (a phone number has none)
                         if ($ExchangeOnPremise) {
-                            $sendTextMessageNotificationToDescription = $sendTextMessageNotificationTo.Description.ToString().("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
+                            $sendTextMessageNotificationToDescription = $inboxForwardRule.Description.ToString().replace("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
                         }
                         else {
-                            $sendTextMessageNotificationToDescription = $sendTextMessageNotificationTo.Description.replace("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
+                            $sendTextMessageNotificationToDescription = ([string]$inboxForwardRule.Description).replace("`r`n", ' ').replace("`t", '') # delete line breaks and tabs
                         }
 
                         $forwardingScope = 'External'
 
+                        # same columns as the other inbox rule rows: Export-Excel takes its columns from the first object
                         $object = [PSCustomObject][ordered]@{
                             Identity                               = $mailbox.Identity
                             Name                                   = $mailbox.Name
                             DisplayName                            = $mailbox.DisplayName
                             PrimarySmtpAddress                     = $mailbox.PrimarySmtpAddress
                             UserPrincipalName                      = $mailbox.UserPrincipalName
-                            ForwardingAddressConverted             = $sendTextMessageNotificationTo
+                            ForwardingAddressConverted             = [string]$sendTextMessageNotificationTo
                             ForwardType                            = 'InboxRule'
                             ForwardScope                           = $forwardingScope
+                            Precedence                             = $precedence
+                            ForwardingAddress                      = '-'
+                            ForwardingSMTPAddress                  = '-'
+                            ForwardingWorks                        = 'Not evaluated yet (text message notification of an inbox rule)'
+                            OutboundSpamPolicy                     = "$($mailboxOutboundPolicy.Name) (AutoForwardingMode: $($mailboxOutboundPolicy.AutoForwardingMode))"
+                            DeliverToMailboxAndForward             = '-'
                             InboxRulePriority                      = $inboxForwardRule.Priority
                             InboxRuleEnabled                       = $inboxForwardRule.Enabled
-                            InboxRuleForwardAddressConverted       = $temp
+                            InboxRuleForwardAddressConverted       = [string]$sendTextMessageNotificationTo
                             InboxRuleRedirectTo                    = '-'
                             InboxRuleForwardTo                     = '-'
                             InboxRuleForwardAsAttachmentTo         = '-'
@@ -647,7 +805,6 @@ function Get-ExMailboxForwarding {
                         }
 
                         #Add object to an array
-                        #$forwardList.Add($object)
                         $inboxForwardList.Add($object)
                     }
                 }
@@ -660,6 +817,13 @@ function Get-ExMailboxForwarding {
         $forwardList | ForEach-Object {
             if ((($_.ForwardingAddressConverted -like '*@*') -and -not($internalDomains -contains $_.ForwardingAddressConverted.split('@')[1])) -or (($_.ForwardingSMTPAddress -like '*@*') -and -not($internalDomains -contains $_.ForwardingSMTPAddress.split('@')[1])) -or (($_.InboxRuleForwardAddressConverted -like '*@*') -and -not($internalDomains -contains $_.InboxRuleForwardAddressConverted.split('@')[1]))) {
                 $_.ForwardScope = 'External'
+            }
+            elseif (($_.InboxRuleSendTextMessageNotificationTo -ne '-') -and $_.InboxRuleSendTextMessageNotificationTo) {
+                # a text message goes to a phone number, outside the organization
+                $_.ForwardScope = 'External'
+            }
+            elseif ((($_.ForwardType -eq 'ForwardingAddress') -and (-not $_.ForwardingAddressConverted)) -or ($_.ForwardingAddressConverted -eq 'unresolved')) {
+                $_.ForwardScope = 'Unknown'
             }
             else {
                 $_.ForwardScope = 'Internal'
