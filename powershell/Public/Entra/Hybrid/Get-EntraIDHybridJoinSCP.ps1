@@ -55,7 +55,7 @@ function Get-EntraIDHybridJoinSCP {
         
         # Test if we can access the SCP object
         $keywords = $scp.Keywords
-        if ($null -eq $keywords -and $scp.Name -eq $null) {
+        if ($null -eq $keywords -and $null -eq $scp.Name) {
             throw 'Unable to access Service Connection Point object in Active Directory'
         }
 
