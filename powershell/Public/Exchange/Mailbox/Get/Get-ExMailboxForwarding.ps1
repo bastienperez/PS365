@@ -590,6 +590,11 @@ function Get-ExMailboxForwarding {
                     try { $sync.Count++; $index = $sync.Count } finally { [System.Threading.Monitor]::Exit($sync.SyncRoot) }
                     Write-Host -ForegroundColor Cyan "Processing Inbox rules - $($mailbox.Name) - $($mailbox.PrimarySMTPAddress) [$index/$($using:mailboxesCount)]"
 
+                    # The Exchange module restores $global:ProgressPreference from $existingProgressPreference in its catch block,
+                    # but only sets that variable after getting the token: when the token step fails in a new thread, it is null
+                    # and the conversion error hides the real one and skips the retry of the module. This gives it a valid value.
+                    $global:existingProgressPreference = $global:ProgressPreference
+
                     try {
                         Import-Module -Name $using:exoModulePath -DisableNameChecking -WarningAction SilentlyContinue -ErrorAction Stop
                         $rules = @(Get-InboxRule -Mailbox "$($mailbox.DistinguishedName)" -IncludeHidden -ErrorAction Stop | Where-Object { ($null -ne $_.ForwardTo) -or ($null -ne $_.ForwardAsAttachmentTo) -or ($null -ne $_.RedirectTo) -or ($_.SendTextMessageNotificationTo.count -gt 0) } | Select-Object Identity, Enabled, ForwardTo, ForwardAsAttachmentTo, RedirectTo, SendTextMessageNotificationTo, Description, Priority)
