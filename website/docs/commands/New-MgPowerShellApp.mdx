@@ -1,0 +1,260 @@
+---
+description: Creates an Entra ID app to use Connect-MgGraph with a browser sign-in instead of WAM, read-only or read-write.
+document type: cmdlet
+HelpUri: https://ps365.clidsys.com/docs/commands/New-MgPowerShellApp
+Locale: en-US
+Module Name: PS365
+ms.date: 12/23/2026
+sidebarTitle: New-MgPowerShellApp
+title: New-MgPowerShellApp
+---
+
+# New-MgPowerShellApp
+
+## SYNOPSIS
+
+Creates an Entra ID app to use Connect-MgGraph with a browser sign-in instead of WAM, read-only or read-write.
+
+## SYNTAX
+
+```powershell
+New-MgPowerShellApp [[-Access] <string>] [[-AppName] <string>]
+ [[-AdditionalScope] <string[]>] [-AllowBitLockerKeyRead]
+ [-AllowLapsPasswordRead] [-WhatIf] [-Confirm]
+```
+
+
+## DESCRIPTION
+
+Creates a single-tenant public client application (redirect URI http://localhost) with delegated
+Microsoft Graph permissions, then:
+- creates the enterprise application, with assignment required
+- grants admin consent for these permissions
+- assigns the signed-in account to the application
+
+The application is for any Connect-MgGraph use (your own scripts and commands), not only for PS365.
+Both sets include every permission the PS365 functions need.
+- -Access ReadOnly (default): read permissions on the directory, applications, policies, roles, logs and
+  reports, governance, risk, Intune, Windows 365, Teams and SharePoint settings.
+- -Access ReadWrite: the same, plus the ReadWrite permissions on these areas (users, passwords, groups,
+  applications and consents, roles and PIM, Conditional Access and the other policies, governance, Intune...).
+  This application is highly privileged.
+The two applications have different default names, so both can exist in the same tenant: use the
+read-only one every day and the read-write one only when a change is needed.
+
+The permissions are delegated: a user signed in through this app can never do more than his own Entra ID
+roles allow.
+
+Run it once per tenant, as Global Administrator or Privileged Role Administrator.
+
+## EXAMPLES
+
+### EXAMPLE 1
+
+```powershell
+New-MgPowerShellApp
+```
+
+Creates the read-only application, grants admin consent and assigns the signed-in account,
+then shows the Connect-MgGraph command to use it.
+
+### EXAMPLE 2
+
+```powershell
+New-MgPowerShellApp -AllowBitLockerKeyRead -AllowLapsPasswordRead -AdditionalScope 'Mail.Read'
+```
+
+Same, and the BitLocker recovery keys, the LAPS passwords and the mails are readable.
+
+### EXAMPLE 3
+
+```powershell
+New-MgPowerShellApp -Access ReadWrite
+```
+
+Creates the read-write application, to use only when a change is needed.
+
+## PARAMETERS
+
+### -Access
+
+ReadOnly (default) or ReadWrite.
+ReadWrite adds the ReadWrite permissions (highly privileged application).
+
+```yaml
+Type: System.String
+DefaultValue: ReadOnly
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 0
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -AdditionalScope
+
+Additional delegated Microsoft Graph permissions to add to the application (e.g.
+'Mail.Read').
+
+```yaml
+Type: System.String[]
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 2
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -AllowBitLockerKeyRead
+
+Lets the app read the BitLocker recovery keys themselves (BitLockerKey.Read.All), needed by
+Get-MgBitlockerKeyInfo to show the keys.
+Without it, only the key metadata is readable
+(BitLockerKey.ReadBasic.All): which devices have a key and when it was backed up.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: False
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -AllowLapsPasswordRead
+
+Lets the app read the LAPS local administrator passwords themselves (DeviceLocalCredential.Read.All),
+needed by Get-MgLAPSPassword to show the passwords.
+Without it, only the metadata is readable
+(DeviceLocalCredential.ReadBasic.All): which devices have a password and when it was rotated.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: False
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -AppName
+
+Display name of the application.
+Default: 'Microsoft Graph PowerShell - Custom - ReadOnly' or
+'Microsoft Graph PowerShell - Custom - ReadWrite', depending on -Access.
+
+```yaml
+Type: System.String
+DefaultValue: ''
+SupportsWildcards: false
+Aliases: []
+ParameterSets:
+- Name: (All)
+  Position: 1
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -Confirm
+
+Prompts you for confirmation before running the cmdlet.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: ''
+SupportsWildcards: false
+Aliases:
+- cf
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### -WhatIf
+
+Runs the command in a mode that only reports what would happen without performing the actions.
+
+```yaml
+Type: System.Management.Automation.SwitchParameter
+DefaultValue: ''
+SupportsWildcards: false
+Aliases:
+- wi
+ParameterSets:
+- Name: (All)
+  Position: Named
+  IsRequired: false
+  ValueFromPipeline: false
+  ValueFromPipelineByPropertyName: false
+  ValueFromRemainingArguments: false
+DontShow: false
+AcceptedValues: []
+HelpMessage: ''
+```
+
+### CommonParameters
+
+This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable,
+-InformationAction, -InformationVariable, -OutBuffer, -OutVariable, -PipelineVariable,
+-ProgressAction, -Verbose, -WarningAction, and -WarningVariable. For more information, see
+[about_CommonParameters](https://go.microsoft.com/fwlink/?LinkID=113216).
+
+## INPUTS
+
+## OUTPUTS
+
+## NOTES
+
+Scope(s) required:
+- Application.ReadWrite.All
+- DelegatedPermissionGrant.ReadWrite.All
+- AppRoleAssignment.ReadWrite.All
+- User.Read
+
+
+## RELATED LINKS
+
+- [https://ps365.clidsys.com/docs/commands/New-MgPowerShellApp](https://ps365.clidsys.com/docs/commands/New-MgPowerShellApp)

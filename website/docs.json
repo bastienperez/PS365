@@ -57,6 +57,7 @@
               "docs/commands/Get-MgApplicationSAML",
               "docs/commands/Get-MgApplicationSCIM",
               "docs/commands/Get-MgRegisteredApp",
+              "docs/commands/New-MgPowerShellApp",
               "docs/commands/Set-MgEnterpriseAppStatus",
               "docs/commands/Set-MgRegisteredAppStatus"
             ]
